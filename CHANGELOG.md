@@ -14,6 +14,8 @@ version. Every later entry is a delta against the one below it.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-29
+
 ### Breaking
 
 - `non_exhaustive`: Marks `DeviceCaps`, `DeviceProfile`, `CudaMemoryStats`, and `ParallelismConfig` as `#[non_exhaustive]` so `1.x` can add capability fields without breaking callers. Construct them via `DeviceProfile::unknown`, `ParallelismConfig::new`, or `Default`.
