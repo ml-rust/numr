@@ -13,6 +13,7 @@ use std::sync::Arc;
 /// - `None` keeps the existing default behavior (global Rayon pool)
 /// - `Some(n)` uses a dedicated pool with `n` threads for this client
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ParallelismConfig {
     /// Maximum number of worker threads for Rayon-backed kernels.
     pub max_threads: Option<usize>,
@@ -28,6 +29,20 @@ impl ParallelismConfig {
             max_threads,
             chunk_size,
         }
+    }
+
+    /// Return a copy with `max_threads` updated.
+    #[must_use]
+    pub const fn with_max_threads(mut self, max_threads: Option<usize>) -> Self {
+        self.max_threads = max_threads;
+        self
+    }
+
+    /// Return a copy with `chunk_size` updated.
+    #[must_use]
+    pub const fn with_chunk_size(mut self, chunk_size: Option<usize>) -> Self {
+        self.chunk_size = chunk_size;
+        self
     }
 }
 

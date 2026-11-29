@@ -2,6 +2,8 @@
 //!
 //! These are used by SIMD modules for tail handling and small array fallback.
 
+#![allow(dead_code)]
+
 use crate::ops::UnaryOp;
 
 /// Scalar unary operation for f32 (used by SIMD for small arrays and tail)

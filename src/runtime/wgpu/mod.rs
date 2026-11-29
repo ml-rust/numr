@@ -17,13 +17,11 @@
 //! - DirectX 12 (Windows)
 //! - OpenGL (fallback)
 //!
-//! # Panics
+//! # Errors and Panics
 //!
-//! The following operations may panic on WebGPU errors:
-//!
-//! - `Runtime::allocate` - Panics if buffer creation fails
-//! - `Runtime::copy_to_device` - Panics if write operation fails
-//! - `Runtime::copy_from_device` - Panics if read operation fails
+//! `Runtime::allocate`, `copy_to_device`, and `copy_from_device` return `Result`.
+//! `Runtime::default_client` panics when no WebGPU client can be created (or on `wasm32`
+//! if `WgpuClient::new_async` was not called first).
 
 mod allocator;
 mod cache;

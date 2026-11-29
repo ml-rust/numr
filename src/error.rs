@@ -30,6 +30,15 @@ impl CudaDriverError {
     pub fn message(&self) -> &str {
         &self.message
     }
+
+    /// Construct from a `cudarc` driver error without exposing `cudarc` in core `cuda` SemVer.
+    #[inline]
+    pub(crate) fn from_driver(err: cudarc::driver::DriverError) -> Self {
+        Self {
+            code: err.0 as i32,
+            message: err.to_string(),
+        }
+    }
 }
 
 #[cfg(feature = "cuda")]
@@ -42,20 +51,17 @@ impl std::fmt::Display for CudaDriverError {
 #[cfg(feature = "cuda")]
 impl std::error::Error for CudaDriverError {}
 
-#[cfg(feature = "cuda")]
+#[cfg(feature = "cuda-raw-interop")]
 impl From<cudarc::driver::DriverError> for CudaDriverError {
     fn from(err: cudarc::driver::DriverError) -> Self {
-        Self {
-            code: err.0 as i32,
-            message: err.to_string(),
-        }
+        Self::from_driver(err)
     }
 }
 
-#[cfg(feature = "cuda")]
+#[cfg(feature = "cuda-raw-interop")]
 impl From<cudarc::driver::DriverError> for Error {
     fn from(err: cudarc::driver::DriverError) -> Self {
-        Self::Cuda(CudaDriverError::from(err))
+        Self::Cuda(CudaDriverError::from_driver(err))
     }
 }
 

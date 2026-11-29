@@ -133,7 +133,10 @@ impl Runtime for CudaRuntime {
         // The copy is an enqueue on the shared compute stream: hold the
         // device's capture lock for it so it cannot land in another thread's
         // graph.
-        let _permit = client.stream.enqueue_permit()?;
+        let _permit = client
+            .stream
+            .enqueue_permit()
+            .map_err(crate::error::CudaDriverError::from_driver)?;
 
         unsafe {
             let result = cudarc::driver::sys::cuMemcpyHtoDAsync_v2(
@@ -174,7 +177,10 @@ impl Runtime for CudaRuntime {
         let client = get_or_create_client(device);
         // The copy and the synchronization both touch the shared compute
         // stream; one permit covers them so no capture opens between them.
-        let _permit = client.stream.enqueue_permit()?;
+        let _permit = client
+            .stream
+            .enqueue_permit()
+            .map_err(crate::error::CudaDriverError::from_driver)?;
 
         unsafe {
             let result = cudarc::driver::sys::cuMemcpyDtoHAsync_v2(
@@ -220,7 +226,10 @@ impl Runtime for CudaRuntime {
     fn record_compute_event(device: &Self::Device) -> crate::error::Result<u64> {
         let client = get_or_create_client(device);
         // Recording an event enqueues on the shared compute stream.
-        let _permit = client.stream.enqueue_permit()?;
+        let _permit = client
+            .stream
+            .enqueue_permit()
+            .map_err(crate::error::CudaDriverError::from_driver)?;
         client
             .record_event_on_compute()
             .map_err(|e| crate::error::Error::Backend(format!("Event record failed: {}", e)))
@@ -241,9 +250,13 @@ impl Runtime for CudaRuntime {
         let client = get_or_create_client(device);
         // The event being waited on was recorded on the shared compute
         // stream; hold the capture lock while the copy stream is tied to it.
-        let _permit = client.stream.enqueue_permit().inspect_err(|_| {
-            client.destroy_event(event);
-        })?;
+        let _permit = client
+            .stream
+            .enqueue_permit()
+            .inspect_err(|_| {
+                client.destroy_event(event);
+            })
+            .map_err(crate::error::CudaDriverError::from_driver)?;
 
         unsafe {
             // 1. Copy stream waits for event (waits for argmax to finish)
@@ -301,7 +314,10 @@ impl Runtime for CudaRuntime {
         // Enqueue on the shared compute stream. Consumers call this from
         // inside capture closures, where the permit is a no-op because the
         // capturing thread already owns the device.
-        let _permit = client.stream.enqueue_permit()?;
+        let _permit = client
+            .stream
+            .enqueue_permit()
+            .map_err(crate::error::CudaDriverError::from_driver)?;
 
         unsafe {
             let result = cudarc::driver::sys::cuMemcpyDtoDAsync_v2(

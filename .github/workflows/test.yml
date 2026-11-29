@@ -54,6 +54,22 @@ jobs:
         if: always()
         run: bash scripts/ci/test_release_verifiers.sh
 
+  semver:
+    name: SemVer Check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+
+      - name: Check SemVer (default + f16,fp8,sparse,wgpu)
+        uses: obi1kenobi/cargo-semver-checks-action@v2
+        with:
+          feature-group: only-explicit-features
+          features: rayon,f16,fp8,sparse,wgpu
+
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

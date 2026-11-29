@@ -32,7 +32,9 @@ pub fn time_launches(
     let stream = client.stream();
 
     launch()?;
-    stream.synchronize()?;
+    stream
+        .synchronize()
+        .map_err(crate::error::CudaDriverError::from_driver)?;
 
     // Each event record is an enqueue on the shared compute stream and takes
     // its own permit. The permit cannot span the `launch()` between them:
@@ -40,24 +42,40 @@ pub fn time_launches(
     // thread deadlock against a waiting writer.
     let mut pairs: Vec<(CudaEvent, CudaEvent)> = Vec::with_capacity(iters);
     for _ in 0..iters {
-        let start = context.new_event(Some(CUevent_flags::CU_EVENT_DEFAULT))?;
-        let end = context.new_event(Some(CUevent_flags::CU_EVENT_DEFAULT))?;
+        let start = context
+            .new_event(Some(CUevent_flags::CU_EVENT_DEFAULT))
+            .map_err(crate::error::CudaDriverError::from_driver)?;
+        let end = context
+            .new_event(Some(CUevent_flags::CU_EVENT_DEFAULT))
+            .map_err(crate::error::CudaDriverError::from_driver)?;
         {
-            let _permit = stream.enqueue_permit()?;
-            start.record(stream.raw())?;
+            let _permit = stream
+                .enqueue_permit()
+                .map_err(crate::error::CudaDriverError::from_driver)?;
+            start
+                .record(stream.raw())
+                .map_err(crate::error::CudaDriverError::from_driver)?;
         }
         launch()?;
         {
-            let _permit = stream.enqueue_permit()?;
-            end.record(stream.raw())?;
+            let _permit = stream
+                .enqueue_permit()
+                .map_err(crate::error::CudaDriverError::from_driver)?;
+            end.record(stream.raw())
+                .map_err(crate::error::CudaDriverError::from_driver)?;
         }
         pairs.push((start, end));
     }
-    stream.synchronize()?;
+    stream
+        .synchronize()
+        .map_err(crate::error::CudaDriverError::from_driver)?;
 
     let mut best = f32::INFINITY;
     for (start, end) in &pairs {
-        let micros = start.elapsed_ms(end)? * 1000.0;
+        let micros = start
+            .elapsed_ms(end)
+            .map_err(crate::error::CudaDriverError::from_driver)?
+            * 1000.0;
         if micros < best {
             best = micros;
         }

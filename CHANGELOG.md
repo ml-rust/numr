@@ -14,6 +14,21 @@ version. Every later entry is a delta against the one below it.
 
 ## [Unreleased]
 
+### Breaking
+
+- `non_exhaustive`: Marks `DeviceCaps`, `DeviceProfile`, `CudaMemoryStats`, and `ParallelismConfig` as `#[non_exhaustive]` so `1.x` can add capability fields without breaking callers. Construct them via `DeviceProfile::unknown`, `ParallelismConfig::new`, or `Default`.
+- `cuda-raw-interop`: Moves `From<cudarc::driver::DriverError>` for `CudaDriverError` and `Error` behind `cuda-raw-interop` so core `cuda` exposes no `cudarc` types. Enable `cuda-raw-interop` if you convert `cudarc::driver::DriverError` directly.
+
+### Added
+
+- `ParallelismConfig::{with_max_threads, with_chunk_size}`: Adds const builder methods for configuring CPU parallelism without struct literals. Use them with `ParallelismConfig::default()`.
+
+### Changed
+
+- `semver`: Establishes the `1.0` stability boundary and adds `cargo-semver-checks` to PR CI. Core features (`default`, `f16`, `fp8`, `sparse`, `wgpu`, `cuda`, `nccl`) follow SemVer, while `cuda-raw-interop`, `wgpu-raw-interop`, `distributed`, and `distributed-gpu` are SemVer-exempt.
+- `wasm32`: Restricts the optional `pollster` dependency to non-`wasm32` targets so browser `wgpu` builds compile with zero warnings and no unused `pollster` dependency.
+- `license`: Ships top-level `LICENSE-MIT` for the bundled CORE-MATH ports in `src/algorithm/correctly_rounded/`. No action needed.
+
 ## [0.17.0] - 2026-11-25
 
 ### Breaking

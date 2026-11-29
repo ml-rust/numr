@@ -96,8 +96,12 @@ impl GuardedStream {
     ///
     /// Returns [`crate::error::Result`] without exposing `cudarc` error types.
     pub fn sync(&self) -> crate::error::Result<()> {
-        let _permit = self.enqueue_permit_inner()?;
-        self.stream.synchronize()?;
+        let _permit = self
+            .enqueue_permit_inner()
+            .map_err(crate::error::CudaDriverError::from_driver)?;
+        self.stream
+            .synchronize()
+            .map_err(crate::error::CudaDriverError::from_driver)?;
         Ok(())
     }
 

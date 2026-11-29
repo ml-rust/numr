@@ -85,7 +85,7 @@ pub fn compute_levels_lower_gpu(
         }
 
         // Read changed flag (1 scalar - acceptable for control flow)
-        client.stream.synchronize()?;
+        client.stream.sync()?;
         let changed_vec: Vec<i32> = changed_gpu.to_vec();
 
         if changed_vec[0] == 0 {
@@ -106,7 +106,7 @@ pub fn compute_levels_lower_gpu(
         )?;
     }
 
-    client.stream.synchronize()?;
+    client.stream.sync()?;
     let max_level_vec: Vec<i32> = max_level_gpu.to_vec();
     let num_levels = (max_level_vec[0] + 1) as usize;
 
@@ -124,7 +124,7 @@ pub fn compute_levels_lower_gpu(
     }
 
     // Read histogram (O(num_levels) - acceptable)
-    client.stream.synchronize()?;
+    client.stream.sync()?;
     let histogram: Vec<i32> = histogram_gpu.to_vec();
 
     // Compute prefix sum -> level_ptrs on CPU
@@ -156,7 +156,7 @@ pub fn compute_levels_lower_gpu(
         )?;
     }
 
-    client.stream.synchronize()?;
+    client.stream.sync()?;
 
     Ok((level_ptrs, level_rows_gpu, num_levels))
 }
@@ -195,7 +195,7 @@ pub fn compute_levels_upper_gpu(
         }
 
         // Read changed flag
-        client.stream.synchronize()?;
+        client.stream.sync()?;
         let changed_vec: Vec<i32> = changed_gpu.to_vec();
 
         if changed_vec[0] == 0 {
@@ -216,7 +216,7 @@ pub fn compute_levels_upper_gpu(
         )?;
     }
 
-    client.stream.synchronize()?;
+    client.stream.sync()?;
     let max_level_vec: Vec<i32> = max_level_gpu.to_vec();
     let num_levels = (max_level_vec[0] + 1) as usize;
 
@@ -233,7 +233,7 @@ pub fn compute_levels_upper_gpu(
         )?;
     }
 
-    client.stream.synchronize()?;
+    client.stream.sync()?;
     let histogram: Vec<i32> = histogram_gpu.to_vec();
 
     // Compute prefix sum
@@ -263,7 +263,7 @@ pub fn compute_levels_upper_gpu(
         )?;
     }
 
-    client.stream.synchronize()?;
+    client.stream.sync()?;
 
     Ok((level_ptrs, level_rows_gpu, num_levels))
 }

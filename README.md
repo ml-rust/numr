@@ -96,8 +96,18 @@ Other feature flags:
 | `fp8` | FP8 types (E4M3, E5M2) | ✗ |
 | `sparse` | Sparse tensors (CSR, CSC, COO) and sparse linear algebra | ✗ |
 | `nccl` | Multi-GPU collectives through NCCL (implies `cuda`) | ✗ |
-| `distributed` | Multi-machine communication through nexar | ✗ |
-| `distributed-gpu` | NCCL within a node, nexar between nodes (implies `distributed` and `nccl`) | ✗ |
+| `cuda-raw-interop` | Raw `cudarc` stream/context/kernel interop (implies `cuda`; SemVer-exempt) | ✗ |
+| `wgpu-raw-interop` | Raw `wgpu` device/queue/buffer/pipeline interop (implies `wgpu`; SemVer-exempt) | ✗ |
+| `distributed` | Multi-machine communication through nexar (SemVer-exempt until `nexar` 1.0) | ✗ |
+| `distributed-gpu` | NCCL within a node, nexar between nodes (implies `distributed` and `nccl`; SemVer-exempt) | ✗ |
+
+## Stability & MSRV
+
+- **API stability**: Core features (`default`, `f16`, `fp8`, `sparse`, `wgpu`, `cuda`, `nccl`) follow Semantic Versioning. Public traits (`Runtime`, `RuntimeClient`, `Device`, and operation traits) remain externally implementable across `1.x` without adding new required methods.
+- **Behavioral stability**: Documented shapes, broadcasting, error conditions, and numerical contracts stay stable across `1.x`. Cross-backend floating-point bit identity is guaranteed only where explicitly documented (such as `CorrectlyRoundedOps`).
+- **Backend capabilities**: Unsupported operations or backend limits return explicit errors (such as `UnsupportedDType` or `BackendLimitation`) rather than silently degrading.
+- **SemVer-exempt features**: `cuda-raw-interop`, `wgpu-raw-interop`, `distributed`, and `distributed-gpu` expose upstream `cudarc`, `wgpu`, or `nexar` types directly and track their major versions without bumping `numr`'s major version. Core features never require these features to be enabled.
+- **MSRV**: Rust 1.95.
 
 ## What numr Is
 
@@ -290,4 +300,4 @@ Questions and design discussion happen on [Discord](https://discord.gg/jBhFk9kHP
 
 ## License
 
-Licensed under Apache-2.0. See [LICENSE](LICENSE).
+Licensed under `Apache-2.0 AND MIT`: Apache-2.0 for `numr` ([LICENSE](LICENSE)) and MIT for the bundled CORE-MATH ports in `src/algorithm/correctly_rounded/` ([LICENSE-MIT](LICENSE-MIT)).

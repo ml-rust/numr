@@ -402,7 +402,10 @@ impl CudaClient {
         // open between them. The wait below takes its own; nesting two read
         // sides on one thread would deadlock against a waiting writer.
         let dv_ptr: u64 = {
-            let _permit = self.stream.enqueue_permit()?;
+            let _permit = self
+                .stream
+                .enqueue_permit()
+                .map_err(crate::error::CudaDriverError::from_driver)?;
 
             // Allocate a device buffer directly via the driver (bypassing the
             // caching allocator's frozen path) so the address survives across

@@ -11,6 +11,7 @@ use super::free_list::{FreeList, resolve_free_list_cap_bytes};
 /// `free_list_bytes`. So live tensors take `pool_used - free_list_bytes`.
 /// `pool_reserved - pool_used` is memory the driver pool keeps for reuse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct CudaMemoryStats {
     /// Bytes of freed buffers the Rust free list keeps.
     pub free_list_bytes: u64,
@@ -192,7 +193,10 @@ impl CudaAllocator {
     pub(super) unsafe fn driver_alloc(&self, size_bytes: usize) -> crate::error::Result<u64> {
         // One permit covers the alloc, the drain, the sync and the retry:
         // every one of them is stream-ordered on the compute stream.
-        let _permit = self.stream.enqueue_permit()?;
+        let _permit = self
+            .stream
+            .enqueue_permit()
+            .map_err(crate::error::CudaDriverError::from_driver)?;
         let cu_stream = self.stream.raw().cu_stream();
         let mut ptr: u64 = 0;
         let result =

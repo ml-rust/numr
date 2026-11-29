@@ -43,6 +43,7 @@ pub enum DeviceArch {
 /// Named for the instruction, not the SM generation that introduced it —
 /// callers should ask "does this device have dp4a" not "is this sm_75+".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct DeviceCaps {
     /// Packed int8 dot product (`__dp4a`, CUDA sm_61+).
     pub dp4a: bool,
@@ -69,6 +70,7 @@ pub struct DeviceCaps {
 /// has not implemented `Device::profile()` degrades to "assume nothing"
 /// rather than panicking or guessing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DeviceProfile {
     /// Backend identity: "cpu" | "cuda" | "wgpu".
     pub backend: &'static str,

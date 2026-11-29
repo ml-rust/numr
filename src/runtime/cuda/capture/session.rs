@@ -68,7 +68,8 @@ impl<'a> CaptureSession<'a> {
         session
             .stream
             .raw()
-            .begin_capture(CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_GLOBAL)?;
+            .begin_capture(CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_GLOBAL)
+            .map_err(crate::error::CudaDriverError::from_driver)?;
         session.capturing = true;
 
         Ok(session)
@@ -92,7 +93,12 @@ impl<'a> CaptureSession<'a> {
         self.allocator.unfreeze();
         self.frozen = false;
 
-        (graph.map_err(Into::into), arena_bytes_used)
+        (
+            graph.map_err(|e| {
+                crate::error::Error::Cuda(crate::error::CudaDriverError::from_driver(e))
+            }),
+            arena_bytes_used,
+        )
     }
 }
 

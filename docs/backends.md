@@ -11,6 +11,12 @@ so switching backends changes the type parameter, not the algorithm.
 
 No backend depends on cuBLAS, MKL, or another vendor math library. ROCm is not implemented.
 
+### Raw Interop & Stability
+
+- Core `cuda` and `wgpu` features expose no `cudarc` or `wgpu` types in public signatures and follow SemVer on `1.x`.
+- `cuda-raw-interop` and `wgpu-raw-interop` are opt-in features for downstream crates that need raw `cudarc` streams/contexts or `wgpu` devices/queues/buffers/pipelines. They are SemVer-exempt.
+- On `wasm32`, initialize WebGPU with `WgpuClient::new_async` and read results with `WgpuClient::read_tensor_to_vec_async`, `read_scalar_async`, or `read_buffer_async`.
+
 ## Backend Dtypes
 
 The `DType` enum lists 15 types. Feature flags gate some of them.

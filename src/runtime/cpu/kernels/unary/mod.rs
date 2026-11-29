@@ -22,6 +22,7 @@ pub use fused_activations::{
 };
 pub use predicates::{isinf_kernel, isnan_kernel};
 pub use relu::relu_kernel;
+#[allow(unused_imports)]
 pub use scalar::{relu_scalar_f32, relu_scalar_f64, unary_scalar_f32, unary_scalar_f64};
 pub use snake::{snake_beta_bwd_kernel, snake_beta_kernel};
 pub use unary_dispatch::unary_op_kernel;
