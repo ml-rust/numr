@@ -5,11 +5,32 @@
 //! - PMIS (Parallel Modified Independent Set) coarsening
 //! - Classical interpolation with truncation
 
+use std::collections::BTreeMap;
+
 use crate::dtype::DType;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::runtime::Runtime;
 use crate::sparse::CsrData;
 use crate::tensor::Tensor;
+
+/// Build a 1D tensor of `values` in the requested floating-point dtype.
+fn tensor_from_f64_values<R: Runtime<DType = DType>>(
+    values: &[f64],
+    dtype: DType,
+    device: &R::Device,
+) -> Result<Tensor<R>> {
+    match dtype {
+        DType::F64 => Tensor::<R>::from_slice(values, &[values.len()], device),
+        DType::F32 => {
+            let vals_f32: Vec<f32> = values.iter().map(|&v| v as f32).collect();
+            Tensor::<R>::from_slice(&vals_f32, &[vals_f32.len()], device)
+        }
+        other => Err(Error::UnsupportedDType {
+            dtype: other,
+            op: "amg_coarsen",
+        }),
+    }
+}
 
 /// Coarse/fine splitting result
 pub struct CfSplitting {
@@ -133,6 +154,7 @@ pub fn build_interpolation<R: Runtime<DType = DType>>(
     n: usize,
     splitting: &CfSplitting,
     strong_connections: &[Vec<usize>],
+    dtype: DType,
     device: &R::Device,
 ) -> Result<CsrData<R>> {
     let n_coarse = splitting.n_coarse;
@@ -224,7 +246,7 @@ pub fn build_interpolation<R: Runtime<DType = DType>>(
 
     let rp = Tensor::<R>::from_slice(&p_row_ptrs, &[p_row_ptrs.len()], device)?;
     let ci = Tensor::<R>::from_slice(&p_col_indices, &[p_col_indices.len()], device)?;
-    let vv = Tensor::<R>::from_slice(&p_values, &[p_values.len()], device)?;
+    let vv = tensor_from_f64_values::<R>(&p_values, dtype, device)?;
 
     CsrData::new(rp, ci, vv, [n, n_coarse])
 }
@@ -249,6 +271,7 @@ pub fn galerkin_coarse_operator<R: Runtime<DType = DType>>(
     p_col_indices: &[i64],
     p_values: &[f64],
     n_coarse: usize,
+    dtype: DType,
     device: &R::Device,
 ) -> Result<CsrData<R>> {
     // Compute A*P first (n_fine x n_coarse dense, then sparsify)
@@ -271,7 +294,7 @@ pub fn galerkin_coarse_operator<R: Runtime<DType = DType>>(
     let mut ac_rows: Vec<Vec<(usize, f64)>> = Vec::with_capacity(n_coarse);
 
     for ci in 0..n_coarse {
-        let mut row_map = std::collections::HashMap::new();
+        let mut row_map = BTreeMap::new();
 
         // For each fine point k that interpolates to coarse point ci (column ci of P)
         for &(k, r_val) in &p_cols[ci] {
@@ -296,8 +319,7 @@ pub fn galerkin_coarse_operator<R: Runtime<DType = DType>>(
             }
         }
 
-        let mut entries: Vec<(usize, f64)> = row_map.into_iter().collect();
-        entries.sort_by_key(|&(j, _)| j);
+        let entries: Vec<(usize, f64)> = row_map.into_iter().collect();
         ac_rows.push(entries);
     }
 
@@ -319,7 +341,7 @@ pub fn galerkin_coarse_operator<R: Runtime<DType = DType>>(
 
     let rp_t = Tensor::<R>::from_slice(&rp, &[rp.len()], device)?;
     let ci_t = Tensor::<R>::from_slice(&ci_vec, &[ci_vec.len()], device)?;
-    let vv_t = Tensor::<R>::from_slice(&vv, &[vv.len()], device)?;
+    let vv_t = tensor_from_f64_values::<R>(&vv, dtype, device)?;
 
     CsrData::new(rp_t, ci_t, vv_t, [n_coarse, n_coarse])
 }

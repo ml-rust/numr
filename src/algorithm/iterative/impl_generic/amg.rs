@@ -64,13 +64,13 @@ where
             break;
         }
 
-        let current_a = operators
-            .last()
-            .expect("operators always contains at least the original matrix");
+        let current_a = operators.last().ok_or_else(|| {
+            Error::Internal("AMG hierarchy unexpectedly empty during setup".to_string())
+        })?;
 
         // Extract CSR structure for CPU-side graph analysis. PMIS coarsening
         // is inherently sequential (greedy independent-set with data dependencies
-        // between iterations) and Galerkin triple-product uses irregular HashMap
+        // between iterations) and Galerkin triple-product uses irregular BTreeMap
         // accumulation — both are *slower* on GPU than CPU. This runs once during
         // setup; the V-cycle iteration loop is fully on-device with zero transfers.
         let rp: Vec<i64> = current_a.row_ptrs().to_vec();
@@ -97,7 +97,8 @@ where
         }
 
         // Build interpolation P
-        let p = build_interpolation::<R>(&rp, &ci, &vv, current_n, &splitting, &strong, device)?;
+        let p =
+            build_interpolation::<R>(&rp, &ci, &vv, current_n, &splitting, &strong, dtype, device)?;
 
         // Build restriction R = P^T
         let r = build_restriction::<R>(&p)?;
@@ -126,6 +127,7 @@ where
             &p_ci,
             &p_vv,
             splitting.n_coarse,
+            dtype,
             device,
         )?;
 

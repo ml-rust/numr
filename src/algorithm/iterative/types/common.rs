@@ -140,6 +140,12 @@ pub enum PreconditionerType {
 
     /// AMG - Algebraic Multigrid preconditioner
     Amg,
+
+    /// Jacobi - Diagonal inverse scaling M⁻¹ = diag(A)⁻¹
+    Jacobi,
+
+    /// Chebyshev - SPD polynomial preconditioner using Gershgorin spectral bounds
+    Chebyshev,
 }
 
 /// Parameters for detecting stagnation during iterative solving

@@ -39,7 +39,23 @@ pub fn tridiagonal_eig(alphas: &[f64], betas: &[f64]) -> (Vec<f64>, Vec<Vec<f64>
         }
     }
 
-    // Eigen-decomposition via Jacobi rotations (simple, robust for small matrices)
+    symmetric_dense_eig(t)
+}
+
+/// Solve a small dense symmetric eigenvalue problem using Jacobi rotations.
+///
+/// Returns `(eigenvalues, eigenvectors)` where `eigenvectors[i][j]` is
+/// the j-th component of the i-th eigenvector.
+pub fn symmetric_dense_eig(mut t: Vec<Vec<f64>>) -> (Vec<f64>, Vec<Vec<f64>>) {
+    let n = t.len();
+    if n == 0 {
+        return (vec![], vec![]);
+    }
+    if n == 1 {
+        return (vec![t[0][0]], vec![vec![1.0]]);
+    }
+
+    // Eigen-decomposition via Jacobi rotations (simple, deterministic for small matrices)
     let mut v = vec![vec![0.0f64; n]; n];
     for i in 0..n {
         v[i][i] = 1.0;

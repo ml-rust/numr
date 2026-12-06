@@ -11,16 +11,16 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 #[cfg(feature = "wgpu-raw-interop")]
-use wgpu::Adapter;
+use wgpu::{Adapter, Backend};
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Queue};
 
 use super::WgpuRuntime;
 pub use super::allocator::{WgpuAllocator, get_buffer};
-#[cfg(feature = "wgpu-raw-interop")]
-use super::device::describe_installed;
 #[cfg(not(target_arch = "wasm32"))]
 use super::device::query_adapter_info_blocking;
 use super::device::{WgpuDevice, WgpuError, query_adapter_info};
+#[cfg(feature = "wgpu-raw-interop")]
+use super::device::{describe_external, describe_installed};
 use super::shaders::PipelineCache;
 use crate::runtime::RuntimeClient;
 use crate::tensor::Tensor;
@@ -202,11 +202,75 @@ impl WgpuClient {
         super::cache::install_client(client)
     }
 
+    /// Construct a client over an existing `Arc<wgpu::Device>`,
+    /// `Arc<wgpu::Queue>`, and `wgpu::Adapter`.
+    ///
+    /// Shares the caller's `Arc` device and queue handles directly without
+    /// creating a new device, initializes [`PipelineCache`] and the buffer
+    /// allocator on them, and registers the [`WgpuDevice`] in the runtime
+    /// client cache under a non-colliding index. Calling this again with the
+    /// same `Arc` pair returns the cached client.
+    ///
+    /// Prefer this over [`WgpuClient::install`] when the caller already holds
+    /// `Arc`-wrapped handles or does not manage process-wide device indices
+    /// (for example, rendering or UI contexts).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WgpuError::DeviceUnsupported`] when `adapter` lacks compute
+    /// shader support or `device` has limits below what numr kernels require.
+    #[cfg(feature = "wgpu-raw-interop")]
+    pub fn from_raw_device_queue(
+        device: Arc<Device>,
+        queue: Arc<Queue>,
+        adapter: &Adapter,
+    ) -> Result<Self, WgpuError> {
+        let backend = adapter.get_info().backend;
+        let device_ref = Arc::clone(&device);
+        super::cache::register_external_client(device, queue, Some(backend), |index| {
+            describe_installed(index, adapter, &device_ref)
+        })
+    }
+
+    /// Construct a client over an external `Arc<wgpu::Device>` and
+    /// `Arc<wgpu::Queue>` without an [`Adapter`] handle.
+    ///
+    /// Reads active limits and features from `device`, initializes
+    /// [`PipelineCache`] and the buffer allocator on the shared handles, and
+    /// registers a non-colliding [`WgpuDevice`] with `backend` in the runtime
+    /// client cache. Calling this again with the same `Arc` pair and `backend`
+    /// returns the cached client.
+    ///
+    /// Use [`WgpuClient::from_raw_device_queue`] when an `&Adapter` is available
+    /// so adapter name and downlevel compute shader support are also checked.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WgpuError::DeviceUnsupported`] when `device` has limits below
+    /// what numr kernels require.
+    #[cfg(feature = "wgpu-raw-interop")]
+    pub fn from_external(
+        device: Arc<Device>,
+        queue: Arc<Queue>,
+        backend: Backend,
+    ) -> Result<Self, WgpuError> {
+        let device_ref = Arc::clone(&device);
+        super::cache::register_external_client(device, queue, Some(backend), |index| {
+            describe_external(index, &device_ref, backend)
+        })
+    }
+
     /// Build a client over an open device and queue.
     fn from_parts(device_id: WgpuDevice, wgpu_device: Device, queue: Queue) -> Self {
-        let wgpu_device = Arc::new(wgpu_device);
-        let queue = Arc::new(queue);
+        Self::from_arc_parts(device_id, Arc::new(wgpu_device), Arc::new(queue))
+    }
 
+    /// Build a client over already `Arc`-wrapped device and queue handles.
+    pub(super) fn from_arc_parts(
+        device_id: WgpuDevice,
+        wgpu_device: Arc<Device>,
+        queue: Arc<Queue>,
+    ) -> Self {
         let allocator = WgpuAllocator {
             device: wgpu_device.clone(),
             queue: queue.clone(),
@@ -253,6 +317,13 @@ impl WgpuClient {
     #[cfg(feature = "wgpu-raw-interop")]
     #[inline]
     pub fn wgpu_queue(&self) -> &Queue {
+        &self.queue
+    }
+
+    /// Get Arc-wrapped WebGPU queue.
+    #[cfg(feature = "wgpu-raw-interop")]
+    #[inline]
+    pub fn wgpu_queue_arc(&self) -> &Arc<Queue> {
         &self.queue
     }
 
@@ -709,5 +780,157 @@ mod tests {
                 println!("No GPU available, skipping test: {}", e);
             }
         }
+    }
+
+    #[cfg(all(feature = "wgpu-raw-interop", not(target_arch = "wasm32")))]
+    fn open_external_device() -> Option<(wgpu::Adapter, Arc<wgpu::Device>, Arc<wgpu::Queue>)> {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
+            .into_iter()
+            .next()?;
+        let descriptor = wgpu::DeviceDescriptor {
+            label: Some("external interop test device"),
+            required_limits: adapter.limits(),
+            ..Default::default()
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&descriptor)).ok()?;
+        Some((adapter, Arc::new(device), Arc::new(queue)))
+    }
+
+    #[cfg(all(feature = "wgpu-raw-interop", not(target_arch = "wasm32")))]
+    fn read_external_buffer_f32(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        src: &wgpu::Buffer,
+        len: usize,
+    ) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
+        let byte_len = (len * std::mem::size_of::<f32>()) as u64;
+        let staging = device.create_buffer(&BufferDescriptor {
+            label: Some("external_readback_staging"),
+            size: byte_len,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("external_copy_to_staging"),
+        });
+        encoder.copy_buffer_to_buffer(src, 0, &staging, 0, byte_len);
+        let submission = queue.submit(std::iter::once(encoder.finish()));
+
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(Duration::from_secs(60)),
+        })?;
+        rx.recv()??;
+
+        let mapped = slice.get_mapped_range()?;
+        let values: Vec<f32> = bytemuck::cast_slice(&mapped).to_vec();
+        drop(mapped);
+        staging.unmap();
+        Ok(values)
+    }
+
+    #[cfg(all(feature = "wgpu-raw-interop", not(target_arch = "wasm32")))]
+    #[test]
+    fn test_from_raw_device_queue_zero_host_readback() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::ops::BinaryOps;
+
+        let Some((adapter, device, queue)) = open_external_device() else {
+            println!("No WGPU adapter available, skipping test");
+            return Ok(());
+        };
+
+        let client =
+            WgpuClient::from_raw_device_queue(Arc::clone(&device), Arc::clone(&queue), &adapter)?;
+        assert!(Arc::ptr_eq(client.wgpu_device_arc(), &device));
+        assert!(Arc::ptr_eq(client.wgpu_queue_arc(), &queue));
+        assert_eq!(client.device().adapter_name(), adapter.get_info().name);
+        assert_eq!(client.device().backend(), Some(adapter.get_info().backend));
+
+        let reused =
+            WgpuClient::from_raw_device_queue(Arc::clone(&device), Arc::clone(&queue), &adapter)?;
+        assert_eq!(reused.device().id(), client.device().id());
+        assert!(Arc::ptr_eq(reused.wgpu_device_arc(), &device));
+
+        let a = Tensor::<WgpuRuntime>::from_slice(&[1.0f32, 2.0, 3.0, 4.0], &[4], client.device())?;
+        let b =
+            Tensor::<WgpuRuntime>::from_slice(&[10.0f32, 20.0, 30.0, 40.0], &[4], client.device())?;
+        let sum = client.add(&a, &b)?;
+
+        let gpu_buf = get_buffer(sum.storage().ptr())
+            .ok_or("result tensor buffer missing from wgpu buffer registry")?;
+
+        let observed = read_external_buffer_f32(&device, &queue, &gpu_buf, 4)?;
+        assert_eq!(observed, vec![11.0, 22.0, 33.0, 44.0]);
+        Ok(())
+    }
+
+    #[cfg(all(feature = "wgpu-raw-interop", not(target_arch = "wasm32")))]
+    #[test]
+    fn test_from_external_zero_host_readback() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::ops::BinaryOps;
+
+        let Some((adapter, device, queue)) = open_external_device() else {
+            println!("No WGPU adapter available, skipping test");
+            return Ok(());
+        };
+
+        let backend = adapter.get_info().backend;
+        let client = WgpuClient::from_external(Arc::clone(&device), Arc::clone(&queue), backend)?;
+        assert!(Arc::ptr_eq(client.wgpu_device_arc(), &device));
+        assert!(Arc::ptr_eq(client.wgpu_queue_arc(), &queue));
+        assert_eq!(client.device().backend(), Some(backend));
+
+        let a = Tensor::<WgpuRuntime>::from_slice(&[2.0f32, 3.0, 4.0, 5.0], &[4], client.device())?;
+        let b = Tensor::<WgpuRuntime>::from_slice(&[5.0f32, 6.0, 7.0, 8.0], &[4], client.device())?;
+        let prod = client.mul(&a, &b)?;
+
+        let gpu_buf = get_buffer(prod.storage().ptr())
+            .ok_or("result tensor buffer missing from wgpu buffer registry")?;
+
+        let observed = read_external_buffer_f32(&device, &queue, &gpu_buf, 4)?;
+        assert_eq!(observed, vec![10.0, 18.0, 28.0, 40.0]);
+        Ok(())
+    }
+
+    #[cfg(all(feature = "wgpu-raw-interop", not(target_arch = "wasm32")))]
+    #[test]
+    fn test_from_external_refuses_device_below_limit_floor() {
+        let instance = wgpu::Instance::default();
+        let Some(adapter) = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
+            .into_iter()
+            .next()
+        else {
+            println!("No WGPU adapter available, skipping test");
+            return;
+        };
+        let low = wgpu::Limits {
+            max_storage_buffers_per_shader_stage: 4,
+            ..wgpu::Limits::default()
+        };
+        let descriptor = wgpu::DeviceDescriptor {
+            label: Some("low-limit external test device"),
+            required_limits: low,
+            ..Default::default()
+        };
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&descriptor)) else {
+            println!("Adapter refused low-limit device, skipping test");
+            return;
+        };
+        let err = WgpuClient::from_external(
+            Arc::new(device),
+            Arc::new(queue),
+            adapter.get_info().backend,
+        );
+        assert!(matches!(
+            err,
+            Err(WgpuError::DeviceUnsupported { ref reason, .. })
+                if reason.contains("max_storage_buffers_per_shader_stage")
+        ));
     }
 }

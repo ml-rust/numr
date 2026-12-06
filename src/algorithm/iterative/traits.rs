@@ -146,6 +146,19 @@ pub trait IterativeSolvers<R: Runtime>:
         options: SparseEigOptions,
     ) -> Result<SparseEigResult<R>>;
 
+    /// Generalized shift-invert sparse symmetric eigensolver (M-orthogonal Lanczos)
+    ///
+    /// Solves `K x = lambda M x` where `K` is symmetric and `M` is symmetric positive
+    /// definite, using `(K - sigma M)^{-1} M x = mu x` with `lambda = sigma + 1 / mu`.
+    fn sparse_eig_generalized_symmetric(
+        &self,
+        k_mat: &CsrData<R>,
+        m_mat: &CsrData<R>,
+        k: usize,
+        sigma: f64,
+        options: SparseEigOptions,
+    ) -> Result<SparseEigResult<R>>;
+
     /// Sparse eigensolver for general (non-symmetric) matrices (Arnoldi/IRAM)
     fn sparse_eig(
         &self,

@@ -2,7 +2,9 @@
 //!
 //! Preconditioned CG (Hestenes-Stiefel) for symmetric positive definite systems.
 
-use crate::algorithm::sparse_linalg::{IluOptions, SparseLinAlgAlgorithms};
+use crate::algorithm::sparse_linalg::{
+    IcOptions, IluDecomposition, IluOptions, SparseLinAlgAlgorithms,
+};
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::ops::{BinaryOps, ReduceOps, ScalarOps, UnaryOps};
@@ -10,8 +12,174 @@ use crate::runtime::Runtime;
 use crate::sparse::{CsrData, SparseOps};
 use crate::tensor::Tensor;
 
-use super::super::helpers::{BREAKDOWN_TOL, apply_ilu0_preconditioner, vector_dot, vector_norm};
-use super::super::types::{CgOptions, CgResult, PreconditionerType};
+use super::super::helpers::{
+    BREAKDOWN_TOL, apply_ilu0_preconditioner, extract_diagonal_inv, vector_dot, vector_norm,
+};
+use super::super::types::{AmgHierarchy, AmgOptions, CgOptions, CgResult, PreconditionerType};
+use super::amg::{amg_setup, amg_vcycle};
+
+/// Default polynomial degree for the Chebyshev preconditioner.
+const CHEBYSHEV_DEGREE: usize = 4;
+
+/// Precomputed preconditioner state for Conjugate Gradient.
+enum CgPreconditioner<R: Runtime> {
+    None,
+    Ilu0(IluDecomposition<R>),
+    Ic0 {
+        l: CsrData<R>,
+        lt: CsrData<R>,
+    },
+    Jacobi(Tensor<R>),
+    Chebyshev {
+        lambda_min: f64,
+        lambda_max: f64,
+        degree: usize,
+    },
+    Amg(AmgHierarchy<R>),
+}
+
+/// Estimate SPD spectral bounds `[lambda_min, lambda_max]` from Gershgorin disks.
+///
+/// For symmetric `A`, every eigenvalue lies in `[a_ii - R_i, a_ii + R_i]` where
+/// `R_i = sum_{j != i} |a_ij|`. When the lower Gershgorin bound is non-positive
+/// (e.g. weakly diagonally dominant PDE/FEA matrices), `lambda_min` is clamped
+/// to `0.05 * lambda_max`, which preserves positive definiteness of the
+/// Chebyshev polynomial preconditioner on `(0, lambda_max]`.
+fn gershgorin_spectral_bounds<R: Runtime<DType = DType>>(a: &CsrData<R>) -> Result<(f64, f64)> {
+    let n = a.shape[0];
+    let dtype = a.values().dtype();
+    let row_ptrs: Vec<i64> = a.row_ptrs().to_vec();
+    let col_indices: Vec<i64> = a.col_indices().to_vec();
+    let values: Vec<f64> = match dtype {
+        DType::F64 => a.values().to_vec::<f64>(),
+        DType::F32 => a
+            .values()
+            .to_vec::<f32>()
+            .into_iter()
+            .map(|v| v as f64)
+            .collect(),
+        other => {
+            return Err(Error::UnsupportedDType {
+                dtype: other,
+                op: "cg_chebyshev",
+            });
+        }
+    };
+
+    let mut gershgorin_min = f64::INFINITY;
+    let mut gershgorin_max = f64::NEG_INFINITY;
+
+    for i in 0..n {
+        let start = row_ptrs[i] as usize;
+        let end = row_ptrs[i + 1] as usize;
+        let mut diag = 0.0_f64;
+        let mut off_diag_sum = 0.0_f64;
+        for idx in start..end {
+            let j = col_indices[idx] as usize;
+            let v = values[idx];
+            if j == i {
+                diag = v;
+            } else {
+                off_diag_sum += v.abs();
+            }
+        }
+        gershgorin_min = gershgorin_min.min(diag - off_diag_sum);
+        gershgorin_max = gershgorin_max.max(diag + off_diag_sum);
+    }
+
+    if !gershgorin_max.is_finite() || gershgorin_max <= 0.0 {
+        return Err(Error::Internal(
+            "Chebyshev preconditioner requires positive spectral upper bound".to_string(),
+        ));
+    }
+
+    let lambda_max = gershgorin_max;
+    let lambda_min = if gershgorin_min > 0.0 {
+        gershgorin_min
+    } else {
+        0.05 * lambda_max
+    };
+
+    Ok((lambda_min, lambda_max))
+}
+
+/// Apply SPD Chebyshev polynomial preconditioner `z = p_{m-1}(A) r` of degree `degree`.
+fn apply_chebyshev_preconditioner<R, C>(
+    client: &C,
+    a: &CsrData<R>,
+    r: &Tensor<R>,
+    lambda_min: f64,
+    lambda_max: f64,
+    degree: usize,
+) -> Result<Tensor<R>>
+where
+    R: Runtime<DType = DType>,
+    R::Client: SparseOps<R>,
+    C: BinaryOps<R> + ScalarOps<R>,
+{
+    let d = 0.5 * (lambda_max + lambda_min);
+    let c = 0.5 * (lambda_max - lambda_min);
+
+    if degree <= 1 || c <= 1e-14 * d {
+        return client.mul_scalar(r, 1.0 / d);
+    }
+
+    let mut alpha = 1.0 / d;
+    let mut p = r.clone();
+    let mut z = client.mul_scalar(&p, alpha)?;
+
+    for k in 2..=degree {
+        let az = a.spmv(&z)?;
+        let r_curr = client.sub(r, &az)?;
+        let beta = if k == 2 {
+            0.5 * (c * alpha) * (c * alpha)
+        } else {
+            let half = 0.5 * c * alpha;
+            half * half
+        };
+        alpha = 1.0 / (d - beta / alpha);
+        let p_scaled = client.mul_scalar(&p, beta)?;
+        p = client.add(&r_curr, &p_scaled)?;
+        let step = client.mul_scalar(&p, alpha)?;
+        z = client.add(&z, &step)?;
+    }
+
+    Ok(z)
+}
+
+/// Apply the configured CG preconditioner: `z = M^-1 r`.
+fn apply_cg_preconditioner<R, C>(
+    client: &C,
+    a: &CsrData<R>,
+    precond: &CgPreconditioner<R>,
+    r: &Tensor<R>,
+) -> Result<Tensor<R>>
+where
+    R: Runtime<DType = DType>,
+    R::Client: SparseOps<R>,
+    C: SparseLinAlgAlgorithms<R>
+        + SparseOps<R>
+        + BinaryOps<R>
+        + UnaryOps<R>
+        + ReduceOps<R>
+        + ScalarOps<R>,
+{
+    match precond {
+        CgPreconditioner::None => Ok(r.clone()),
+        CgPreconditioner::Ilu0(ilu) => apply_ilu0_preconditioner(client, &Some(ilu.clone()), r),
+        CgPreconditioner::Ic0 { l, lt } => {
+            let y = client.sparse_solve_triangular(l, r, true, false)?;
+            client.sparse_solve_triangular(lt, &y, false, false)
+        }
+        CgPreconditioner::Jacobi(d_inv) => client.mul(d_inv, r),
+        CgPreconditioner::Chebyshev {
+            lambda_min,
+            lambda_max,
+            degree,
+        } => apply_chebyshev_preconditioner(client, a, r, *lambda_min, *lambda_max, *degree),
+        CgPreconditioner::Amg(hierarchy) => amg_vcycle(client, hierarchy, r, 0),
+    }
+}
 
 /// Generic preconditioned CG implementation
 ///
@@ -63,17 +231,24 @@ where
 
     // Compute preconditioner
     let precond = match options.preconditioner {
-        PreconditionerType::None => None,
-        PreconditionerType::Ilu0 => Some(client.ilu0(a, IluOptions::default())?),
-        PreconditionerType::Amg => {
-            return Err(Error::Internal(
-                "AMG preconditioner not supported here — use amg_preconditioned_cg".to_string(),
-            ));
-        }
+        PreconditionerType::None => CgPreconditioner::None,
+        PreconditionerType::Ilu0 => CgPreconditioner::Ilu0(client.ilu0(a, IluOptions::default())?),
         PreconditionerType::Ic0 => {
-            return Err(Error::Internal(
-                "IC0 preconditioner not supported for CG — use ILU0".to_string(),
-            ));
+            let ic = client.ic0(a, IcOptions::default())?;
+            let lt = ic.l.transpose().to_csr()?;
+            CgPreconditioner::Ic0 { l: ic.l, lt }
+        }
+        PreconditionerType::Jacobi => CgPreconditioner::Jacobi(extract_diagonal_inv(client, a)?),
+        PreconditionerType::Chebyshev => {
+            let (lambda_min, lambda_max) = gershgorin_spectral_bounds(a)?;
+            CgPreconditioner::Chebyshev {
+                lambda_min,
+                lambda_max,
+                degree: CHEBYSHEV_DEGREE,
+            }
+        }
+        PreconditionerType::Amg => {
+            CgPreconditioner::Amg(amg_setup(client, a, AmgOptions::default())?)
         }
     };
 
@@ -92,7 +267,7 @@ where
     let mut r = client.sub(b, &ax)?;
 
     // z = M^-1 * r
-    let mut z = apply_ilu0_preconditioner(client, &precond, &r)?;
+    let mut z = apply_cg_preconditioner(client, a, &precond, &r)?;
 
     // p = z
     let mut p = z.clone();
@@ -136,7 +311,7 @@ where
         }
 
         // z = M^-1 * r
-        z = apply_ilu0_preconditioner(client, &precond, &r)?;
+        z = apply_cg_preconditioner(client, a, &precond, &r)?;
 
         let rz_new = vector_dot(client, &r, &z)?;
 

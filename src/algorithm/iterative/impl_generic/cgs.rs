@@ -80,9 +80,9 @@ where
                 "AMG preconditioner not supported for CGS — use amg_preconditioned_cg".to_string(),
             ));
         }
-        PreconditionerType::Ic0 => {
+        PreconditionerType::Ic0 | PreconditionerType::Jacobi | PreconditionerType::Chebyshev => {
             return Err(Error::Internal(
-                "IC0 preconditioner not supported for CGS — use ILU0".to_string(),
+                "Only None and Ilu0 preconditioners supported for CGS".to_string(),
             ));
         }
     };

@@ -55,7 +55,10 @@ where
     let precond = match options.preconditioner {
         PreconditionerType::None => None,
         PreconditionerType::Ilu0 => Some(client.ilu0(a, IluOptions::default())?),
-        PreconditionerType::Ic0 | PreconditionerType::Amg => {
+        PreconditionerType::Ic0
+        | PreconditionerType::Amg
+        | PreconditionerType::Jacobi
+        | PreconditionerType::Chebyshev => {
             return Err(Error::Internal(
                 "Only None and Ilu0 preconditioners supported for QMR".to_string(),
             ));

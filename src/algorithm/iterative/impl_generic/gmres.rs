@@ -76,9 +76,9 @@ where
                     .to_string(),
             ));
         }
-        PreconditionerType::Ic0 => {
+        PreconditionerType::Ic0 | PreconditionerType::Jacobi | PreconditionerType::Chebyshev => {
             return Err(Error::Internal(
-                "IC0 preconditioner not yet supported for GMRES - use ILU0".to_string(),
+                "Only None and Ilu0 preconditioners supported for GMRES".to_string(),
             ));
         }
     };

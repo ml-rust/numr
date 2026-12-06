@@ -5,6 +5,10 @@ use super::device::WgpuDevice;
 use std::collections::HashMap;
 #[cfg(feature = "wgpu-raw-interop")]
 use std::collections::hash_map::Entry;
+#[cfg(feature = "wgpu-raw-interop")]
+use std::sync::Arc;
+#[cfg(feature = "wgpu-raw-interop")]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// Global client cache: device index -> cached WgpuClient
@@ -89,4 +93,52 @@ pub(super) fn install_client(client: WgpuClient) -> Result<WgpuClient, super::de
             Ok(client)
         }
     }
+}
+
+/// Starting device index for external `Arc<wgpu::Device>` clients so they
+/// do not collide with physical adapter indices (`0, 1, ...`) or smaller
+/// indices passed to [`WgpuClient::install`].
+#[cfg(feature = "wgpu-raw-interop")]
+const EXTERNAL_DEVICE_INDEX_BASE: usize = 1 << 28;
+
+#[cfg(feature = "wgpu-raw-interop")]
+static NEXT_EXTERNAL_INDEX: AtomicUsize = AtomicUsize::new(EXTERNAL_DEVICE_INDEX_BASE);
+
+/// Register or reuse a cached [`WgpuClient`] over caller-owned `Arc` handles.
+///
+/// Assigning a unique key in `CLIENT_CACHE` ensures `Tensor` allocations,
+/// copies, and deallocations routed through [`super::WgpuRuntime`] dispatch onto
+/// the caller's external device and queue.
+#[cfg(feature = "wgpu-raw-interop")]
+pub(super) fn register_external_client<F>(
+    device: Arc<wgpu::Device>,
+    queue: Arc<wgpu::Queue>,
+    expected_backend: Option<wgpu::Backend>,
+    build_info: F,
+) -> Result<WgpuClient, super::device::WgpuError>
+where
+    F: FnOnce(usize) -> Result<Arc<super::device::AdapterInfo>, super::device::WgpuError>,
+{
+    let cache = CLIENT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut cache_guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+
+    if let Some(existing) = cache_guard.values().find(|client| {
+        Arc::ptr_eq(&client.wgpu_device, &device)
+            && Arc::ptr_eq(&client.queue, &queue)
+            && expected_backend.is_none_or(|backend| client.device_id.backend() == Some(backend))
+    }) {
+        return Ok(existing.clone());
+    }
+
+    let index = loop {
+        let candidate = NEXT_EXTERNAL_INDEX.fetch_add(1, Ordering::Relaxed);
+        if candidate >= EXTERNAL_DEVICE_INDEX_BASE && !cache_guard.contains_key(&candidate) {
+            break candidate;
+        }
+    };
+
+    let info = build_info(index)?;
+    let client = WgpuClient::from_arc_parts(WgpuDevice::with_info(index, info), device, queue);
+    cache_guard.insert(index, client.clone());
+    Ok(client)
 }

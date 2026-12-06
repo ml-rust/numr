@@ -11,8 +11,8 @@ use crate::algorithm::iterative::{
     SparseEigComplexResult, SparseEigOptions, SparseEigResult, SparseSvdResult, SvdsOptions,
 };
 use crate::algorithm::iterative::{
-    arnoldi_eig_impl, bicgstab_impl, cg_impl, cgs_impl, gmres_impl, jacobi_impl, lanczos_eig_impl,
-    lgmres_impl, minres_impl, qmr_impl, sor_impl, svds_impl,
+    arnoldi_eig_impl, bicgstab_impl, cg_impl, cgs_impl, generalized_lanczos_eig_impl, gmres_impl,
+    jacobi_impl, lanczos_eig_impl, lgmres_impl, minres_impl, qmr_impl, sor_impl, svds_impl,
 };
 use crate::error::Result;
 use crate::sparse::CsrData;
@@ -116,6 +116,17 @@ impl IterativeSolvers<CudaRuntime> for CudaClient {
         options: SparseEigOptions,
     ) -> Result<SparseEigResult<CudaRuntime>> {
         lanczos_eig_impl(self, a, k, options)
+    }
+
+    fn sparse_eig_generalized_symmetric(
+        &self,
+        k_mat: &CsrData<CudaRuntime>,
+        m_mat: &CsrData<CudaRuntime>,
+        k: usize,
+        sigma: f64,
+        options: SparseEigOptions,
+    ) -> Result<SparseEigResult<CudaRuntime>> {
+        generalized_lanczos_eig_impl(self, k_mat, m_mat, k, sigma, options)
     }
 
     fn sparse_eig(

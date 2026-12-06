@@ -30,9 +30,10 @@ pub enum WgpuError {
         /// The device index the cache already holds.
         index: usize,
     },
-    /// `WgpuClient::install` received a device that cannot run numr kernels.
+    /// `WgpuClient::install`, `from_raw_device_queue`, or `from_external`
+    /// received a device that cannot run numr kernels.
     DeviceUnsupported {
-        /// The device index of the refused install.
+        /// The device index of the refused install or external client.
         index: usize,
         /// The unmet requirement.
         reason: String,
@@ -83,6 +84,11 @@ pub(crate) struct AdapterInfo {
 impl AdapterInfo {
     /// Describe a device on an adapter from what the device can use.
     fn new(adapter: wgpu::AdapterInfo, limits: Limits, features: Features) -> Arc<Self> {
+        Self::from_parts(adapter.name, adapter.backend, limits, features)
+    }
+
+    /// Describe a device directly from its name, backend, limits, and features.
+    fn from_parts(name: String, backend: Backend, limits: Limits, features: Features) -> Arc<Self> {
         let subgroups_supported = features.contains(Features::SUBGROUP);
         // In wgpu 28+, subgroup sizes are not directly available via limits,
         // so we use typical GPU subgroup sizes as fallback (most GPUs use 32)
@@ -92,8 +98,8 @@ impl AdapterInfo {
             (0, 0)
         };
         Arc::new(Self {
-            name: adapter.name,
-            backend: adapter.backend,
+            name,
+            backend,
             limits,
             subgroups_supported,
             min_subgroup_size,
@@ -131,6 +137,24 @@ pub(crate) fn describe_installed(
     ))
 }
 
+/// Validate that an external device meets numr's limit floors and describe it
+/// without an [`Adapter`] handle.
+#[cfg(feature = "wgpu-raw-interop")]
+pub(crate) fn describe_external(
+    index: usize,
+    device: &wgpu::Device,
+    backend: Backend,
+) -> Result<Arc<AdapterInfo>, WgpuError> {
+    let limits = device.limits();
+    check_limit_floors(index, &limits)?;
+    Ok(AdapterInfo::from_parts(
+        "external".to_string(),
+        backend,
+        limits,
+        device.features(),
+    ))
+}
+
 /// The requirement check of [`describe_installed`], on values alone.
 #[cfg(feature = "wgpu-raw-interop")]
 fn check_installable(
@@ -144,6 +168,12 @@ fn check_installable(
             reason: "the adapter does not run compute shaders".to_string(),
         });
     }
+    check_limit_floors(index, limits)
+}
+
+/// Check that `limits` satisfy the minimum floors required by numr kernels.
+#[cfg(feature = "wgpu-raw-interop")]
+fn check_limit_floors(index: usize, limits: &Limits) -> Result<(), WgpuError> {
     let floors = [
         (
             "max_storage_buffers_per_shader_stage",
@@ -463,6 +493,16 @@ mod tests {
             }
             other => panic!("expected DeviceUnsupported, got {other:?}"),
         }
+
+        assert!(check_limit_floors(9, &at_floor).is_ok());
+        let floor_err = check_limit_floors(9, &below);
+        assert!(matches!(
+            floor_err,
+            Err(WgpuError::DeviceUnsupported {
+                index: 9,
+                ref reason,
+            }) if reason.contains("max_storage_buffers_per_shader_stage")
+        ));
     }
 
     #[test]

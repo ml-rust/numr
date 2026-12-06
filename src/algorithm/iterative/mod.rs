@@ -58,6 +58,6 @@ pub use traits::{IterativeSolvers, validate_iterative_dtypes, validate_iterative
 // Re-export implementations
 pub use impl_generic::{
     adaptive_gmres_impl, amg_preconditioned_cg, amg_setup, amg_vcycle, arnoldi_eig_impl,
-    bicgstab_impl, cg_impl, cgs_impl, gmres_impl, jacobi_impl, lanczos_eig_impl, lgmres_impl,
-    minres_impl, qmr_impl, sor_impl, svds_impl,
+    bicgstab_impl, cg_impl, cgs_impl, generalized_lanczos_eig_impl, gmres_impl, jacobi_impl,
+    lanczos_eig_impl, lgmres_impl, minres_impl, qmr_impl, sor_impl, svds_impl,
 };

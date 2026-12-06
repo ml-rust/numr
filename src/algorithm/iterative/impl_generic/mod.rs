@@ -28,7 +28,7 @@ pub use cg::cg_impl;
 pub use cgs::cgs_impl;
 pub use gmres::gmres_impl;
 pub use jacobi::jacobi_impl;
-pub use lanczos_eig::lanczos_eig_impl;
+pub use lanczos_eig::{generalized_lanczos_eig_impl, lanczos_eig_impl};
 pub use lgmres::lgmres_impl;
 pub use minres::minres_impl;
 pub use qmr::qmr_impl;
