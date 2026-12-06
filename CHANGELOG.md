@@ -14,6 +14,13 @@ version. Every later entry is a delta against the one below it.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-06
+
+### Added
+
+- `wgpu-raw-interop`: add `WgpuClient::from_raw_device_queue`, `WgpuClient::from_external`, and `WgpuClient::wgpu_queue_arc` so callers share an existing `Arc<wgpu::Device>` and `Arc<wgpu::Queue>` with zero host readback.
+- `sparse::iterative`: add Jacobi, Chebyshev, IC0, and deterministic AMG preconditioners for conjugate gradient, plus `F32`/`F64` generalized shift-invert Lanczos eigensolver support.
+
 ## [1.0.0] - 2026-11-29
 
 ### Breaking
