@@ -2,13 +2,14 @@
 //!
 //! Forward and backward substitution for sparse triangular matrices.
 
-use std::collections::HashMap;
+use std::any::TypeId;
 
 use super::super::traits::validate_triangular_solve_dims;
-use super::validate_cpu_dtype;
-use crate::dtype::DType;
+use super::{HostSlice, validate_cpu_dtype};
+use crate::dtype::{DType, Element};
 use crate::error::{Error, Result};
 use crate::runtime::Runtime;
+use crate::runtime::cpu::CpuRuntime;
 use crate::sparse::CsrData;
 use crate::tensor::Tensor;
 
@@ -24,7 +25,7 @@ use crate::tensor::Tensor;
 /// Backward substitution (upper triangular):
 ///   For i = n-1 down to 0:
 ///     `x[i]` = `b[i]` - sum(`U[i,j]` * `x[j]` for j > i)
-///     `x[i]` /= `U[i,i]`
+///     `x[i]` /= `U[i,i]` (unless unit diagonal)
 ///
 /// # Arguments
 ///
@@ -54,215 +55,222 @@ pub fn sparse_solve_triangular_cpu<R: Runtime<DType = DType>>(
         });
     }
 
-    // Extract CSR components (efficient for CPU)
-    let row_ptrs: Vec<i64> = l_or_u.row_ptrs().to_vec();
-    let col_indices: Vec<i64> = l_or_u.col_indices().to_vec();
-
-    // Work with f64 for numerical stability
-    let mat_values: Vec<f64> = match dtype {
-        DType::F32 => l_or_u
-            .values()
-            .to_vec::<f32>()
-            .iter()
-            .map(|&x| x as f64)
-            .collect(),
-        DType::F64 => l_or_u.values().to_vec(),
-        _ => {
-            return Err(Error::UnsupportedDType {
-                dtype,
-                op: "sparse_solve_triangular",
-            });
-        }
-    };
-
-    let b_flat: Vec<f64> = match dtype {
-        DType::F32 => b.to_vec::<f32>().iter().map(|&x| x as f64).collect(),
-        DType::F64 => b.to_vec(),
-        _ => unreachable!(),
-    };
-
-    // Reshape b if needed
-    let b_matrix: Vec<Vec<f64>> = if nrhs == 1 {
-        b_flat.into_iter().map(|x| vec![x]).collect()
-    } else {
-        // b is [n, nrhs]
-        (0..n)
-            .map(|i| (0..nrhs).map(|j| b_flat[i * nrhs + j]).collect())
-            .collect()
-    };
-
-    // Build column-to-index map
-    let col_to_idx = build_col_index_map(n, &row_ptrs, &col_indices);
-
-    // Solve for each right-hand side
-    let x_matrix = if lower {
-        solve_lower(
-            n,
-            nrhs,
-            &row_ptrs,
-            &col_indices,
-            &mat_values,
-            &b_matrix,
-            &col_to_idx,
-            unit_diagonal,
-        )?
-    } else {
-        solve_upper(
-            n,
-            nrhs,
-            &row_ptrs,
-            &col_indices,
-            &mat_values,
-            &b_matrix,
-            &col_to_idx,
-        )?
-    };
-
-    // Flatten result and create output tensor
-    let x_flat: Vec<f64> = if nrhs == 1 {
-        x_matrix.into_iter().map(|v| v[0]).collect()
-    } else {
-        x_matrix.into_iter().flatten().collect()
-    };
-
     let device = b.device();
-    let shape = if nrhs == 1 { vec![n] } else { vec![n, nrhs] };
+    let shape: &[usize] = if nrhs == 1 { &[n] } else { &[n, nrhs] };
 
-    let result = match dtype {
-        DType::F32 => {
-            let f32_vals: Vec<f32> = x_flat.iter().map(|&x| x as f32).collect();
-            Tensor::<R>::from_slice(&f32_vals, &shape, device)?
-        }
-        DType::F64 => Tensor::<R>::from_slice(&x_flat, &shape, device)?,
-        _ => unreachable!(),
-    };
-
-    Ok(result)
-}
-
-/// Build column-to-index map for fast lookup
-fn build_col_index_map(
-    n: usize,
-    row_ptrs: &[i64],
-    col_indices: &[i64],
-) -> Vec<HashMap<usize, usize>> {
-    let mut col_to_idx: Vec<HashMap<usize, usize>> = vec![HashMap::new(); n];
-    for i in 0..n {
-        let start = row_ptrs[i] as usize;
-        let end = row_ptrs[i + 1] as usize;
-        for idx in start..end {
-            let j = col_indices[idx] as usize;
-            col_to_idx[i].insert(j, idx);
-        }
+    if n == 0 || nrhs == 0 {
+        return Tensor::<R>::empty(shape, dtype, device);
     }
-    col_to_idx
+
+    let row_ptrs = HostSlice::<R, i64>::from_tensor(l_or_u.row_ptrs())?;
+    let col_indices = HostSlice::<R, i64>::from_tensor(l_or_u.col_indices())?;
+
+    match dtype {
+        DType::F64 => {
+            let mat_values = HostSlice::<R, f64>::from_tensor(l_or_u.values())?;
+            let b_values = HostSlice::<R, f64>::from_tensor(b)?;
+
+            if TypeId::of::<R>() == TypeId::of::<CpuRuntime>() {
+                let out = Tensor::<R>::empty(shape, dtype, device)?;
+                // SAFETY: `R` is `CpuRuntime`, `out` is newly allocated and contiguous with `n * nrhs` f64 elements.
+                let x = unsafe { std::slice::from_raw_parts_mut(out.ptr() as *mut f64, n * nrhs) };
+                solve_flat(
+                    n,
+                    nrhs,
+                    &row_ptrs,
+                    &col_indices,
+                    &mat_values,
+                    &b_values,
+                    x,
+                    lower,
+                    unit_diagonal,
+                )?;
+                Ok(out)
+            } else {
+                let mut x = vec![0.0f64; n * nrhs];
+                solve_flat(
+                    n,
+                    nrhs,
+                    &row_ptrs,
+                    &col_indices,
+                    &mat_values,
+                    &b_values,
+                    &mut x,
+                    lower,
+                    unit_diagonal,
+                )?;
+                Tensor::<R>::from_slice(&x, shape, device)
+            }
+        }
+        DType::F32 => {
+            let mat_values = HostSlice::<R, f32>::from_tensor(l_or_u.values())?;
+            let b_values = HostSlice::<R, f32>::from_tensor(b)?;
+
+            // Accumulate in f64 for numerical stability, then cast to f32.
+            let mut x = vec![0.0f64; n * nrhs];
+            solve_flat(
+                n,
+                nrhs,
+                &row_ptrs,
+                &col_indices,
+                &mat_values,
+                &b_values,
+                &mut x,
+                lower,
+                unit_diagonal,
+            )?;
+
+            if TypeId::of::<R>() == TypeId::of::<CpuRuntime>() {
+                let out = Tensor::<R>::empty(shape, dtype, device)?;
+                // SAFETY: `R` is `CpuRuntime`, `out` is newly allocated and contiguous with `n * nrhs` f32 elements.
+                let out_slice =
+                    unsafe { std::slice::from_raw_parts_mut(out.ptr() as *mut f32, n * nrhs) };
+                for (dst, &src) in out_slice.iter_mut().zip(x.iter()) {
+                    *dst = src as f32;
+                }
+                Ok(out)
+            } else {
+                let f32_vals: Vec<f32> = x.iter().map(|&v| v as f32).collect();
+                Tensor::<R>::from_slice(&f32_vals, shape, device)
+            }
+        }
+        _ => Err(Error::UnsupportedDType {
+            dtype,
+            op: "sparse_solve_triangular",
+        }),
+    }
 }
 
-/// Forward substitution for lower triangular solve
-fn solve_lower(
+#[inline]
+fn check_diagonal(diag: Option<f64>, row: usize) -> Result<f64> {
+    match diag {
+        Some(d) => {
+            if d.abs() < 1e-15 {
+                Err(Error::Internal(format!(
+                    "Zero diagonal at row {} in triangular solve",
+                    row
+                )))
+            } else {
+                Ok(d)
+            }
+        }
+        None => Err(Error::Internal(format!(
+            "Missing diagonal at row {} in triangular solve",
+            row
+        ))),
+    }
+}
+
+/// Direct flat-CSR forward/backward substitution into `x` (length `n * nrhs`).
+#[allow(clippy::too_many_arguments)]
+fn solve_flat<T: Element>(
     n: usize,
     nrhs: usize,
     row_ptrs: &[i64],
     col_indices: &[i64],
-    mat_values: &[f64],
-    b_matrix: &[Vec<f64>],
-    col_to_idx: &[HashMap<usize, usize>],
+    mat_values: &[T],
+    b_values: &[T],
+    x: &mut [f64],
+    lower: bool,
     unit_diagonal: bool,
-) -> Result<Vec<Vec<f64>>> {
-    let mut x_matrix: Vec<Vec<f64>> = vec![vec![0.0; nrhs]; n];
-
-    for i in 0..n {
-        for k in 0..nrhs {
-            let mut sum = b_matrix[i][k];
-
+) -> Result<()> {
+    if nrhs == 1 {
+        if lower {
+            for i in 0..n {
+                let mut sum = b_values[i].to_f64();
+                let mut diag: Option<f64> = None;
+                let start = row_ptrs[i] as usize;
+                let end = row_ptrs[i + 1] as usize;
+                for idx in start..end {
+                    let j = col_indices[idx] as usize;
+                    if j < i {
+                        sum -= mat_values[idx].to_f64() * x[j];
+                    } else if j == i {
+                        diag = Some(mat_values[idx].to_f64());
+                    }
+                }
+                if !unit_diagonal {
+                    sum /= check_diagonal(diag, i)?;
+                }
+                x[i] = sum;
+            }
+        } else {
+            for i in (0..n).rev() {
+                let mut sum = b_values[i].to_f64();
+                let mut diag: Option<f64> = None;
+                let start = row_ptrs[i] as usize;
+                let end = row_ptrs[i + 1] as usize;
+                for idx in start..end {
+                    let j = col_indices[idx] as usize;
+                    if j > i {
+                        sum -= mat_values[idx].to_f64() * x[j];
+                    } else if j == i {
+                        diag = Some(mat_values[idx].to_f64());
+                    }
+                }
+                if !unit_diagonal {
+                    sum /= check_diagonal(diag, i)?;
+                }
+                x[i] = sum;
+            }
+        }
+    } else if lower {
+        for i in 0..n {
+            let row_off = i * nrhs;
+            for k in 0..nrhs {
+                x[row_off + k] = b_values[row_off + k].to_f64();
+            }
+            let mut diag: Option<f64> = None;
             let start = row_ptrs[i] as usize;
             let end = row_ptrs[i + 1] as usize;
-
             for idx in start..end {
                 let j = col_indices[idx] as usize;
                 if j < i {
-                    sum -= mat_values[idx] * x_matrix[j][k];
+                    let val = mat_values[idx].to_f64();
+                    let j_off = j * nrhs;
+                    for k in 0..nrhs {
+                        x[row_off + k] -= val * x[j_off + k];
+                    }
+                } else if j == i {
+                    diag = Some(mat_values[idx].to_f64());
                 }
             }
-
             if !unit_diagonal {
-                let diag_idx = col_to_idx[i].get(&i);
-                match diag_idx {
-                    Some(&idx) => {
-                        let diag = mat_values[idx];
-                        if diag.abs() < 1e-15 {
-                            return Err(Error::Internal(format!(
-                                "Zero diagonal at row {} in triangular solve",
-                                i
-                            )));
-                        }
-                        sum /= diag;
-                    }
-                    None => {
-                        return Err(Error::Internal(format!(
-                            "Missing diagonal at row {} in triangular solve",
-                            i
-                        )));
-                    }
+                let d = check_diagonal(diag, i)?;
+                for k in 0..nrhs {
+                    x[row_off + k] /= d;
                 }
             }
-
-            x_matrix[i][k] = sum;
         }
-    }
-
-    Ok(x_matrix)
-}
-
-/// Backward substitution for upper triangular solve
-fn solve_upper(
-    n: usize,
-    nrhs: usize,
-    row_ptrs: &[i64],
-    col_indices: &[i64],
-    mat_values: &[f64],
-    b_matrix: &[Vec<f64>],
-    col_to_idx: &[HashMap<usize, usize>],
-) -> Result<Vec<Vec<f64>>> {
-    let mut x_matrix: Vec<Vec<f64>> = vec![vec![0.0; nrhs]; n];
-
-    for i in (0..n).rev() {
-        for k in 0..nrhs {
-            let mut sum = b_matrix[i][k];
-
+    } else {
+        for i in (0..n).rev() {
+            let row_off = i * nrhs;
+            for k in 0..nrhs {
+                x[row_off + k] = b_values[row_off + k].to_f64();
+            }
+            let mut diag: Option<f64> = None;
             let start = row_ptrs[i] as usize;
             let end = row_ptrs[i + 1] as usize;
-
             for idx in start..end {
                 let j = col_indices[idx] as usize;
                 if j > i {
-                    sum -= mat_values[idx] * x_matrix[j][k];
-                }
-            }
-
-            let diag_idx = col_to_idx[i].get(&i);
-            match diag_idx {
-                Some(&idx) => {
-                    let diag = mat_values[idx];
-                    if diag.abs() < 1e-15 {
-                        return Err(Error::Internal(format!(
-                            "Zero diagonal at row {} in triangular solve",
-                            i
-                        )));
+                    let val = mat_values[idx].to_f64();
+                    let j_off = j * nrhs;
+                    for k in 0..nrhs {
+                        x[row_off + k] -= val * x[j_off + k];
                     }
-                    sum /= diag;
-                }
-                None => {
-                    return Err(Error::Internal(format!(
-                        "Missing diagonal at row {} in triangular solve",
-                        i
-                    )));
+                } else if j == i {
+                    diag = Some(mat_values[idx].to_f64());
                 }
             }
-
-            x_matrix[i][k] = sum;
+            if !unit_diagonal {
+                let d = check_diagonal(diag, i)?;
+                for k in 0..nrhs {
+                    x[row_off + k] /= d;
+                }
+            }
         }
     }
 
-    Ok(x_matrix)
+    Ok(())
 }

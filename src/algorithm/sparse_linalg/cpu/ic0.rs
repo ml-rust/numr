@@ -2,11 +2,9 @@
 //!
 //! Incomplete Cholesky factorization with zero fill-in for symmetric positive definite matrices.
 
-use std::collections::HashMap;
-
 use super::super::traits::validate_square_sparse;
 use super::super::types::{IcDecomposition, IcOptions};
-use super::validate_cpu_dtype;
+use super::{HostSlice, validate_cpu_dtype};
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::runtime::Runtime;
@@ -44,43 +42,49 @@ pub fn ic0_cpu<R: Runtime<DType = DType>>(
     let dtype = a.values().dtype();
     validate_cpu_dtype(dtype)?;
 
-    // Extract CSR components (efficient for CPU)
-    let row_ptrs: Vec<i64> = a.row_ptrs().to_vec();
-    let col_indices: Vec<i64> = a.col_indices().to_vec();
+    let row_ptrs = HostSlice::<R, i64>::from_tensor(a.row_ptrs())?;
+    let col_indices = HostSlice::<R, i64>::from_tensor(a.col_indices())?;
 
-    // Work with f64 for numerical stability
-    let values: Vec<f64> = match dtype {
-        DType::F32 => a
-            .values()
-            .to_vec::<f32>()
-            .iter()
-            .map(|&x| x as f64)
-            .collect(),
-        DType::F64 => a.values().to_vec(),
+    // Work with f64 for numerical stability (single mutable copy for in-place factorization)
+    let mut l_values: Vec<f64> = match dtype {
+        DType::F32 => {
+            let vals = HostSlice::<R, f32>::from_tensor(a.values())?;
+            vals.iter().map(|&x| x as f64).collect()
+        }
+        DType::F64 => {
+            let vals = HostSlice::<R, f64>::from_tensor(a.values())?;
+            vals.to_vec()
+        }
         _ => return Err(Error::UnsupportedDType { dtype, op: "ic0" }),
     };
 
-    // We only work with lower triangle
-    let mut l_values = values.clone();
-
-    // Build a map from (row, col) to value index for fast lookup
-    let mut col_to_idx: Vec<HashMap<usize, usize>> = vec![HashMap::new(); n];
+    // Precompute diagonal index for each row in a single O(nnz) pass
+    let mut diag_indices = vec![usize::MAX; n];
     for i in 0..n {
         let start = row_ptrs[i] as usize;
         let end = row_ptrs[i + 1] as usize;
         for idx in start..end {
-            let j = col_indices[idx] as usize;
-            if j <= i {
-                // Only store lower triangle
-                col_to_idx[i].insert(j, idx);
+            if col_indices[idx] as usize == i {
+                diag_indices[i] = idx;
             }
         }
     }
+
+    // Flat row-marker workspace: maps column j -> CSR value index in current row i
+    let mut row_work = vec![usize::MAX; n];
 
     // Row-by-row IC(0)
     for i in 0..n {
         let i_start = row_ptrs[i] as usize;
         let i_end = row_ptrs[i + 1] as usize;
+
+        // Scatter lower-triangular column positions of row i into workspace
+        for idx in i_start..i_end {
+            let j = col_indices[idx] as usize;
+            if j < i {
+                row_work[j] = idx;
+            }
+        }
 
         // Process off-diagonal entries in row i (columns k < i)
         for idx_ik in i_start..i_end {
@@ -101,35 +105,32 @@ pub fn ic0_cpu<R: Runtime<DType = DType>>(
                     break; // Only j < k
                 }
                 // Check if L[i,j] exists
-                if let Some(&idx_ij) = col_to_idx[i].get(&j) {
+                let idx_ij = row_work[j];
+                if idx_ij != usize::MAX {
                     sum -= l_values[idx_ij] * l_values[idx_kj];
                 }
             }
 
             // Divide by L[k,k]
-            let diag_idx = match col_to_idx[k].get(&k) {
-                Some(&idx) => idx,
-                None => {
-                    return Err(Error::Internal(format!(
-                        "Zero diagonal at row {} in IC(0)",
-                        k
-                    )));
-                }
-            };
+            let diag_idx = diag_indices[k];
+            if diag_idx == usize::MAX {
+                return Err(Error::Internal(format!(
+                    "Zero diagonal at row {} in IC(0)",
+                    k
+                )));
+            }
 
             l_values[idx_ik] = sum / l_values[diag_idx];
         }
 
         // Compute diagonal L[i,i]
-        let diag_idx = match col_to_idx[i].get(&i) {
-            Some(&idx) => idx,
-            None => {
-                return Err(Error::Internal(format!(
-                    "Missing diagonal at row {} in IC(0)",
-                    i
-                )));
-            }
-        };
+        let diag_idx = diag_indices[i];
+        if diag_idx == usize::MAX {
+            return Err(Error::Internal(format!(
+                "Missing diagonal at row {} in IC(0)",
+                i
+            )));
+        }
 
         let mut sum = l_values[diag_idx] + options.diagonal_shift;
         for idx_ij in i_start..i_end {
@@ -152,6 +153,14 @@ pub fn ic0_cpu<R: Runtime<DType = DType>>(
         }
 
         l_values[diag_idx] = sum.sqrt();
+
+        // Reset workspace entries touched by row i
+        for idx in i_start..i_end {
+            let j = col_indices[idx] as usize;
+            if j < i {
+                row_work[j] = usize::MAX;
+            }
+        }
     }
 
     // Apply drop tolerance if specified

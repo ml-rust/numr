@@ -2,11 +2,9 @@
 //!
 //! Incomplete LU factorization with zero fill-in using IKJ algorithm variant.
 
-use std::collections::HashMap;
-
 use super::super::traits::validate_square_sparse;
 use super::super::types::{IluDecomposition, IluOptions, SymbolicIlu0};
-use super::validate_cpu_dtype;
+use super::{HostSlice, validate_cpu_dtype};
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::runtime::Runtime;
@@ -39,40 +37,46 @@ pub fn ilu0_cpu<R: Runtime<DType = DType>>(
     let dtype = a.values().dtype();
     validate_cpu_dtype(dtype)?;
 
-    // Extract CSR components (efficient for CPU - just reading RAM)
-    let row_ptrs: Vec<i64> = a.row_ptrs().to_vec();
-    let col_indices: Vec<i64> = a.col_indices().to_vec();
+    let row_ptrs = HostSlice::<R, i64>::from_tensor(a.row_ptrs())?;
+    let col_indices = HostSlice::<R, i64>::from_tensor(a.col_indices())?;
 
-    // Work with f64 for numerical stability
-    let values: Vec<f64> = match dtype {
-        DType::F32 => a
-            .values()
-            .to_vec::<f32>()
-            .iter()
-            .map(|&x| x as f64)
-            .collect(),
-        DType::F64 => a.values().to_vec(),
+    // Work with f64 for numerical stability (single mutable copy for in-place factorization)
+    let mut lu_values: Vec<f64> = match dtype {
+        DType::F32 => {
+            let vals = HostSlice::<R, f32>::from_tensor(a.values())?;
+            vals.iter().map(|&x| x as f64).collect()
+        }
+        DType::F64 => {
+            let vals = HostSlice::<R, f64>::from_tensor(a.values())?;
+            vals.to_vec()
+        }
         _ => return Err(Error::UnsupportedDType { dtype, op: "ilu0" }),
     };
 
-    // Create mutable copy for in-place factorization
-    let mut lu_values = values;
-
-    // Build a map from (row, col) to value index for fast lookup
-    let mut col_to_idx: Vec<HashMap<usize, usize>> = vec![HashMap::new(); n];
+    // Precompute diagonal index for each row in a single O(nnz) pass
+    let mut diag_indices = vec![usize::MAX; n];
     for i in 0..n {
         let start = row_ptrs[i] as usize;
         let end = row_ptrs[i + 1] as usize;
         for idx in start..end {
-            let j = col_indices[idx] as usize;
-            col_to_idx[i].insert(j, idx);
+            if col_indices[idx] as usize == i {
+                diag_indices[i] = idx;
+            }
         }
     }
+
+    // Flat row-marker workspace: maps column j -> CSR value index in current row i
+    let mut row_work = vec![usize::MAX; n];
 
     // IKJ factorization
     for i in 0..n {
         let row_start = row_ptrs[i] as usize;
         let row_end = row_ptrs[i + 1] as usize;
+
+        // Scatter column positions of row i into workspace
+        for idx in row_start..row_end {
+            row_work[col_indices[idx] as usize] = idx;
+        }
 
         // Process columns k < i (for L factor)
         for idx_ik in row_start..row_end {
@@ -82,15 +86,13 @@ pub fn ilu0_cpu<R: Runtime<DType = DType>>(
             }
 
             // Get diagonal a[k,k]
-            let diag_idx = match col_to_idx[k].get(&k) {
-                Some(&idx) => idx,
-                None => {
-                    return Err(Error::Internal(format!(
-                        "Zero diagonal at row {} in ILU(0)",
-                        k
-                    )));
-                }
-            };
+            let diag_idx = diag_indices[k];
+            if diag_idx == usize::MAX {
+                return Err(Error::Internal(format!(
+                    "Zero diagonal at row {} in ILU(0)",
+                    k
+                )));
+            }
 
             let diag_val = lu_values[diag_idx];
             if diag_val.abs() < 1e-15 {
@@ -119,11 +121,17 @@ pub fn ilu0_cpu<R: Runtime<DType = DType>>(
                 }
 
                 // Check if a[i,j] exists (zero fill-in constraint)
-                if let Some(&idx_ij) = col_to_idx[i].get(&j) {
+                let idx_ij = row_work[j];
+                if idx_ij != usize::MAX {
                     // a[i,j] = a[i,j] - L[i,k] * U[k,j]
                     lu_values[idx_ij] -= l_ik * lu_values[idx_kj];
                 }
             }
+        }
+
+        // Reset workspace entries touched by row i
+        for idx in row_start..row_end {
+            row_work[col_indices[idx] as usize] = usize::MAX;
         }
     }
 
