@@ -142,14 +142,10 @@ pub fn ic0_cpu<R: Runtime<DType = DType>>(
         }
 
         if sum <= 0.0 {
-            if options.diagonal_shift > 0.0 {
-                sum = options.diagonal_shift;
-            } else {
-                return Err(Error::Internal(format!(
-                    "Matrix not positive definite at row {} (sum = {})",
-                    i, sum
-                )));
-            }
+            return Err(Error::Internal(format!(
+                "Matrix not positive definite at row {} (sum = {}, diagonal_shift = {})",
+                i, sum, options.diagonal_shift
+            )));
         }
 
         l_values[diag_idx] = sum.sqrt();

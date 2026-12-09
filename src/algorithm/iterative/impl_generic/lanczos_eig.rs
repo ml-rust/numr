@@ -6,7 +6,7 @@
 //! - Generalized symmetric shift-invert problem: `K x = lambda M x`
 //!   via `(K - sigma M)^{-1} M x = mu x` with `lambda = sigma + 1 / mu`.
 
-use crate::algorithm::sparse_linalg::{IcOptions, IluOptions, SparseLinAlgAlgorithms};
+use crate::algorithm::sparse_linalg::{IluOptions, SparseLinAlgAlgorithms};
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::ops::{BinaryOps, LinalgOps, ReduceOps, ScalarOps, UnaryOps};
@@ -15,8 +15,8 @@ use crate::sparse::{CsrData, SparseOps};
 use crate::tensor::Tensor;
 
 use super::super::helpers::{
-    BREAKDOWN_TOL, INVARIANT_SUBSPACE_TOL, REORTH_TOL, accumulate_basis_combination, vector_dot,
-    vector_norm,
+    BREAKDOWN_TOL, INVARIANT_SUBSPACE_TOL, REORTH_TOL, accumulate_basis_combination,
+    ic0_with_manteuffel_shift, vector_dot, vector_norm,
 };
 use super::super::types::{
     GmresOptions, PreconditionerType, SparseEigOptions, SparseEigResult, WhichEigenvalues,
@@ -512,13 +512,13 @@ where
     let (inner_rtol, inner_atol) = if dtype == DType::F32 {
         ((eff_tol * 0.1).clamp(1e-6, 1e-5), 1e-7)
     } else {
-        ((eff_tol * 1e-2).clamp(1e-13, 1e-10), 1e-15)
+        ((eff_tol * 1e-2).clamp(1e-12, 1e-9), 1e-15)
     };
     let inner_max_iter = (n * 4).max(200);
 
     // Form A_sigma = K - sigma * M and set up inner sparse solver once.
     let a_sigma = form_shifted_matrix(client, k_mat, m_mat, sigma)?;
-    let inner_solver = if let Ok(ic) = client.ic0(&a_sigma, IcOptions::default()) {
+    let inner_solver = if let Ok(ic) = ic0_with_manteuffel_shift(client, &a_sigma) {
         let lt = ic.l.transpose().to_csr()?;
         ShiftInvertInnerSolver::Ic0Cg {
             l: Box::new(ic.l),

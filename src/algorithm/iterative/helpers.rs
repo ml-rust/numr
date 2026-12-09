@@ -4,7 +4,7 @@
 //! implementations to avoid code duplication.
 
 use crate::algorithm::sparse_linalg::{
-    IluDecomposition, IlukDecomposition, SparseLinAlgAlgorithms,
+    IcDecomposition, IcOptions, IluDecomposition, IlukDecomposition, SparseLinAlgAlgorithms,
 };
 use crate::dtype::DType;
 use crate::error::{Error, Result};
@@ -262,6 +262,86 @@ where
     // Compute 1/diag on-device: create ones tensor, divide
     let ones = Tensor::<R>::ones(&[n], dtype, device)?;
     client.div(&ones, &diag)
+}
+
+/// Compute IC(0) factorization with Manteuffel diagonal-shift fallback.
+///
+/// Tries unshifted IC(0) first (`diagonal_shift = 0.0`). If a non-positive pivot
+/// is encountered on a matrix with strictly positive diagonals, retries with
+/// increasing shifts `[1e-4, 1e-3, 1e-2, 5e-2, 0.1, 0.25, 0.5]` scaled by the
+/// mean diagonal entry.
+pub fn ic0_with_manteuffel_shift<R, C>(
+    client: &C,
+    a: &crate::sparse::CsrData<R>,
+) -> Result<IcDecomposition<R>>
+where
+    R: Runtime<DType = DType>,
+    C: SparseLinAlgAlgorithms<R> + crate::sparse::SparseOps<R>,
+{
+    const SHIFT_FACTORS: [f64; 7] = [1e-4, 1e-3, 1e-2, 5e-2, 0.1, 0.25, 0.5];
+
+    let first_err = match client.ic0(a, IcOptions::default()) {
+        Ok(ic) => return Ok(ic),
+        Err(err) => err,
+    };
+
+    // Only attempt shifted IC(0) when every diagonal entry is finite and strictly positive.
+    let diag = a.diagonal_with_client(client)?;
+    let n = a.shape[0];
+    let (sum, all_positive) = match diag.dtype() {
+        DType::F64 => {
+            let vals: Vec<f64> = diag.to_vec();
+            let mut sum = 0.0_f64;
+            let mut ok = !vals.is_empty();
+            for &v in &vals {
+                if !v.is_finite() || v <= 0.0 {
+                    ok = false;
+                    break;
+                }
+                sum += v;
+            }
+            (sum, ok)
+        }
+        DType::F32 => {
+            let vals: Vec<f32> = diag.to_vec();
+            let mut sum = 0.0_f64;
+            let mut ok = !vals.is_empty();
+            for &v in &vals {
+                let vf = v as f64;
+                if !vf.is_finite() || vf <= 0.0 {
+                    ok = false;
+                    break;
+                }
+                sum += vf;
+            }
+            (sum, ok)
+        }
+        _ => return Err(first_err),
+    };
+
+    if !all_positive {
+        return Err(first_err);
+    }
+
+    let diag_scale = if n > 0 && sum > 0.0 {
+        sum / n as f64
+    } else {
+        1.0
+    };
+
+    let mut last_err = first_err;
+    for &factor in &SHIFT_FACTORS {
+        let opts = IcOptions {
+            drop_tolerance: 0.0,
+            diagonal_shift: factor * diag_scale,
+        };
+        match client.ic0(a, opts) {
+            Ok(ic) => return Ok(ic),
+            Err(err) => last_err = err,
+        }
+    }
+
+    Err(last_err)
 }
 
 #[cfg(test)]

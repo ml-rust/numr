@@ -2,9 +2,7 @@
 //!
 //! Preconditioned CG (Hestenes-Stiefel) for symmetric positive definite systems.
 
-use crate::algorithm::sparse_linalg::{
-    IcOptions, IluDecomposition, IluOptions, SparseLinAlgAlgorithms,
-};
+use crate::algorithm::sparse_linalg::{IluDecomposition, IluOptions, SparseLinAlgAlgorithms};
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::ops::{BinaryOps, ReduceOps, ScalarOps, UnaryOps};
@@ -13,7 +11,8 @@ use crate::sparse::{CsrData, SparseOps};
 use crate::tensor::Tensor;
 
 use super::super::helpers::{
-    BREAKDOWN_TOL, apply_ilu0_preconditioner, extract_diagonal_inv, vector_dot, vector_norm,
+    BREAKDOWN_TOL, apply_ilu0_preconditioner, extract_diagonal_inv, ic0_with_manteuffel_shift,
+    vector_dot, vector_norm,
 };
 use super::super::types::{AmgHierarchy, AmgOptions, CgOptions, CgResult, PreconditionerType};
 use super::amg::{amg_setup, amg_vcycle};
@@ -234,7 +233,7 @@ where
         PreconditionerType::None => CgPreconditioner::None,
         PreconditionerType::Ilu0 => CgPreconditioner::Ilu0(client.ilu0(a, IluOptions::default())?),
         PreconditionerType::Ic0 => {
-            let ic = client.ic0(a, IcOptions::default())?;
+            let ic = ic0_with_manteuffel_shift(client, a)?;
             let lt = ic.l.transpose().to_csr()?;
             CgPreconditioner::Ic0 { l: ic.l, lt }
         }
