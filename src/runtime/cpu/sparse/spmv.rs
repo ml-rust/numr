@@ -1,10 +1,41 @@
 //! CSR sparse matrix-vector and matrix-matrix multiplication (`spmv_csr`, `spmm_csr`).
 
+use std::borrow::Cow;
+
 use super::{CpuClient, CpuRuntime};
 use crate::algorithm::sparse::validate_sparse_operands;
 use crate::dtype::Element;
 use crate::error::{Error, Result};
 use crate::tensor::Tensor;
+
+#[cfg(feature = "rayon")]
+const PARALLEL_NNZ_THRESHOLD: usize = 16_384;
+#[cfg(feature = "rayon")]
+const PARALLEL_ROWS_THRESHOLD: usize = 256;
+
+/// Ensure a CPU tensor is contiguous without cloning when already contiguous.
+#[inline]
+fn ensure_contiguous(tensor: &Tensor<CpuRuntime>) -> Result<Cow<'_, Tensor<CpuRuntime>>> {
+    if tensor.is_contiguous() {
+        Ok(Cow::Borrowed(tensor))
+    } else {
+        Ok(Cow::Owned(tensor.contiguous()?))
+    }
+}
+
+/// Borrow a contiguous CPU tensor as a typed slice without copying.
+///
+/// # Safety
+/// Caller must ensure `tensor.dtype() == T::DTYPE` and `tensor.is_contiguous()`.
+#[inline]
+unsafe fn cpu_slice<T: Element>(tensor: &Tensor<CpuRuntime>) -> &[T] {
+    let len = tensor.numel();
+    if len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(tensor.ptr() as *const T, len) }
+    }
+}
 
 /// `y = A @ x` for a CSR matrix `A` and dense vector `x`.
 pub(super) fn spmv_csr_impl<T: Element>(
@@ -30,13 +61,42 @@ pub(super) fn spmv_csr_impl<T: Element>(
         });
     }
 
-    let row_ptrs_data: Vec<i64> = row_ptrs.to_vec();
-    let col_indices_data: Vec<i64> = col_indices.to_vec();
-    let values_data: Vec<T> = values.to_vec();
-    let x_data: Vec<T> = x.to_vec();
+    if nrows == 0 {
+        return Tensor::empty(&[0], T::DTYPE, device);
+    }
 
-    let mut y_data: Vec<T> = Vec::with_capacity(nrows);
-    for row in 0..nrows {
+    let row_ptrs_c = ensure_contiguous(row_ptrs)?;
+    let col_indices_c = ensure_contiguous(col_indices)?;
+    let values_c = ensure_contiguous(values)?;
+    let x_c = ensure_contiguous(x)?;
+
+    // SAFETY: dtypes validated by `validate_sparse_operands` and contiguity ensured above.
+    let row_ptrs_data: &[i64] = unsafe { cpu_slice(&row_ptrs_c) };
+    let col_indices_data: &[i64] = unsafe { cpu_slice(&col_indices_c) };
+    let values_data: &[T] = unsafe { cpu_slice(&values_c) };
+    let x_data: &[T] = unsafe { cpu_slice(&x_c) };
+
+    let y = Tensor::<CpuRuntime>::empty(&[nrows], T::DTYPE, device)?;
+    // SAFETY: `y` is newly allocated, contiguous, of length `nrows` and dtype `T::DTYPE`.
+    let y_data: &mut [T] = unsafe { std::slice::from_raw_parts_mut(y.ptr() as *mut T, nrows) };
+
+    #[cfg(feature = "rayon")]
+    if col_indices_data.len() >= PARALLEL_NNZ_THRESHOLD && nrows >= PARALLEL_ROWS_THRESHOLD {
+        use rayon::prelude::*;
+        y_data.par_iter_mut().enumerate().for_each(|(row, y_out)| {
+            let start = row_ptrs_data[row] as usize;
+            let end = row_ptrs_data[row + 1] as usize;
+            let mut sum: f64 = 0.0;
+            for j in start..end {
+                let col = col_indices_data[j] as usize;
+                sum += values_data[j].to_f64() * x_data[col].to_f64();
+            }
+            *y_out = T::from_f64(sum);
+        });
+        return Ok(y);
+    }
+
+    for (row, y_out) in y_data.iter_mut().enumerate() {
         let start = row_ptrs_data[row] as usize;
         let end = row_ptrs_data[row + 1] as usize;
         let mut sum: f64 = 0.0;
@@ -44,10 +104,10 @@ pub(super) fn spmv_csr_impl<T: Element>(
             let col = col_indices_data[j] as usize;
             sum += values_data[j].to_f64() * x_data[col].to_f64();
         }
-        y_data.push(T::from_f64(sum));
+        *y_out = T::from_f64(sum);
     }
 
-    Tensor::from_slice(&y_data, &[nrows], device)
+    Ok(y)
 }
 
 /// `C = A @ B` for a CSR matrix `A` and dense matrix `B`.
@@ -85,27 +145,52 @@ pub(super) fn spmm_csr_impl<T: Element>(
         });
     }
 
-    let row_ptrs_data: Vec<i64> = row_ptrs.to_vec();
-    let col_indices_data: Vec<i64> = col_indices.to_vec();
-    let a_values: Vec<T> = values.to_vec();
-    let b_data: Vec<T> = b.to_vec();
+    if m == 0 || n == 0 {
+        return Tensor::empty(&[m, n], T::DTYPE, device);
+    }
 
-    let mut c_data: Vec<T> = vec![T::zero(); m * n];
-    for row in 0..m {
+    let row_ptrs_c = ensure_contiguous(row_ptrs)?;
+    let col_indices_c = ensure_contiguous(col_indices)?;
+    let values_c = ensure_contiguous(values)?;
+    let b_c = ensure_contiguous(b)?;
+
+    // SAFETY: dtypes validated by `validate_sparse_operands` and contiguity ensured above.
+    let row_ptrs_data: &[i64] = unsafe { cpu_slice(&row_ptrs_c) };
+    let col_indices_data: &[i64] = unsafe { cpu_slice(&col_indices_c) };
+    let a_values: &[T] = unsafe { cpu_slice(&values_c) };
+    let b_data: &[T] = unsafe { cpu_slice(&b_c) };
+
+    let c = Tensor::<CpuRuntime>::empty(&[m, n], T::DTYPE, device)?;
+    // SAFETY: `c` is newly allocated, contiguous, of length `m * n` and dtype `T::DTYPE`.
+    let c_data: &mut [T] = unsafe { std::slice::from_raw_parts_mut(c.ptr() as *mut T, m * n) };
+
+    let compute_row = |(row, c_row): (usize, &mut [T])| {
+        c_row.fill(T::zero());
         let start = row_ptrs_data[row] as usize;
         let end = row_ptrs_data[row + 1] as usize;
         for j in start..end {
             let col = col_indices_data[j] as usize;
             let a_val = a_values[j].to_f64();
+            let b_row = &b_data[col * n..(col + 1) * n];
             for col_b in 0..n {
-                let c_idx = row * n + col_b;
-                let current = c_data[c_idx].to_f64();
-                c_data[c_idx] = T::from_f64(current + a_val * b_data[col * n + col_b].to_f64());
+                let current = c_row[col_b].to_f64();
+                c_row[col_b] = T::from_f64(current + a_val * b_row[col_b].to_f64());
             }
         }
+    };
+
+    #[cfg(feature = "rayon")]
+    if col_indices_data.len().saturating_mul(n) >= PARALLEL_NNZ_THRESHOLD
+        && m >= PARALLEL_ROWS_THRESHOLD
+    {
+        use rayon::prelude::*;
+        c_data.par_chunks_mut(n).enumerate().for_each(compute_row);
+        return Ok(c);
     }
 
-    Tensor::from_slice(&c_data, &[m, n], device)
+    c_data.chunks_mut(n).enumerate().for_each(compute_row);
+
+    Ok(c)
 }
 
 #[cfg(test)]
