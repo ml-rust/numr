@@ -9,7 +9,7 @@
 use crate::algorithm::sparse_linalg::{IluOptions, SparseLinAlgAlgorithms};
 use crate::dtype::DType;
 use crate::error::{Error, Result};
-use crate::ops::{BinaryOps, LinalgOps, ReduceOps, ScalarOps, UnaryOps};
+use crate::ops::{BinaryOps, LinalgOps, MatmulOps, ReduceOps, ScalarOps, ShapeOps, UnaryOps};
 use crate::runtime::Runtime;
 use crate::sparse::{CsrData, SparseOps};
 use crate::tensor::Tensor;
@@ -467,7 +467,9 @@ where
         + UnaryOps<R>
         + ReduceOps<R>
         + ScalarOps<R>
-        + LinalgOps<R>,
+        + LinalgOps<R>
+        + MatmulOps<R>
+        + ShapeOps<R>,
 {
     let [k_rows, k_cols] = k_mat.shape;
     if k_rows != k_cols {
@@ -487,6 +489,14 @@ where
         return Err(Error::Internal(format!(
             "k must be in [1, n], got k={k}, n={n}"
         )));
+    }
+
+    if sigma == 0.0
+        && matches!(options.which, WhichEigenvalues::SmallestReal)
+        && n >= 1024
+        && k <= 32
+    {
+        return super::lobpcg::lobpcg_generalized_symmetric_impl(client, k_mat, m_mat, k, options);
     }
 
     let dtype = k_mat.values().dtype();
