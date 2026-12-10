@@ -14,6 +14,17 @@ version. Every later entry is a delta against the one below it.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-10
+
+### Added
+
+- `sparse::iterative`: add `lobpcg_generalized_symmetric_impl` for sparse SPD generalized symmetric eigenproblems and route large zero-shift `SmallestReal` solves from `generalized_lanczos_eig_impl`. Call it for large generalized symmetric eigenproblems.
+- `sparse::iterative`: add Manteuffel diagonal-shift fallback for IC(0) in CG and generalized shift-invert Lanczos. No action needed.
+
+### Changed
+
+- `sparse::cpu`: reject non-positive pivots in `ic0_cpu` even when `diagonal_shift` is set instead of clamping them, remove `HashMap` lookups and redundant copies in CPU sparse solvers, and parallelize CSR `spmv`/`spmm`. Rely on shifted retry or handle factorization errors on non-SPD matrices.
+
 ## [1.1.0] - 2026-12-06
 
 ### Added
