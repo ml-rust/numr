@@ -774,7 +774,7 @@ fn read_u32_from_buffer_at_offset(
 
     let _ = client.wgpu_device().poll(PollType::Wait {
         timeout: Some(std::time::Duration::from_secs(30)),
-        submission_index: Some(submission),
+        submission_index: submission,
     });
     rx.recv()
         .ok()
