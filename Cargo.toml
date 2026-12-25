@@ -102,7 +102,7 @@ pollster = { version = "1.0", optional = true }
 # targets. This feature marks the handles `Send` and `Sync` on wasm32 without
 # atomics, where no second thread exists.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wgpu = { version = "30.0", optional = true, features = [
+wgpu = { version = "31.0", optional = true, features = [
   "fragile-send-sync-non-atomic-wasm",
 ] }
 

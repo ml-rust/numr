@@ -119,6 +119,7 @@ impl WgpuClient {
                 // The adapter's own maxima. The WebGPU defaults cap a
                 // buffer at 256 MiB, below one LLM embedding table.
                 required_limits: adapter.limits(),
+                default_queue: wgpu::QueueDescriptor { label: None },
                 memory_hints: wgpu::MemoryHints::Performance,
                 trace: wgpu::Trace::Off,
                 experimental_features: wgpu::ExperimentalFeatures::default(),
@@ -155,6 +156,7 @@ impl WgpuClient {
                     // The adapter's own maxima. The WebGPU defaults cap a
                     // buffer at 256 MiB, below one LLM embedding table.
                     required_limits: adapter.limits(),
+                    default_queue: wgpu::QueueDescriptor { label: None },
                     memory_hints: wgpu::MemoryHints::Performance,
                     trace: wgpu::Trace::Off,
                     experimental_features: wgpu::ExperimentalFeatures::default(),
@@ -442,7 +444,7 @@ impl WgpuClient {
         let submission = self.queue.submit(std::iter::once(encoder.finish()));
         #[cfg(not(target_arch = "wasm32"))]
         let _ = self.wgpu_device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: submission,
             timeout: Some(Duration::from_secs(60)),
         });
         #[cfg(target_arch = "wasm32")]
