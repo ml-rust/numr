@@ -6,7 +6,7 @@ use super::expansion_impl::{
     expansion_binary_impl, expansion_flag_impl, expansion_from_interval_impl,
     expansion_interval_impl, expansion_normalize_impl, expansion_point_impl,
 };
-use super::parity_values::{Lcg, TestFloat, assert_same, assert_same_nan_class, flag};
+use super::parity_values::{Lcg, TestFloat, assert_same, flag};
 use crate::dtype::DType;
 use crate::error::Result;
 use crate::ops::{ExpansionOperand, ExpansionOps, ExpansionTriple, IntervalOperand};
@@ -59,21 +59,15 @@ fn view<R: Runtime<DType = DType>>(parts: &[Tensor<R>; 3]) -> ExpansionOperand<'
     }
 }
 
-/// Compare components. `fused` lanes passed NaNs through fused multiply-add.
+/// Compare components.
 fn same_triple<R: Runtime<DType = DType>, T: TestFloat>(
     native: &ExpansionTriple<R>,
     reference: &ExpansionTriple<R>,
     label: &str,
-    fused: bool,
 ) -> Result<()> {
-    let check = if fused {
-        assert_same_nan_class::<R, T>
-    } else {
-        assert_same::<R, T>
-    };
-    check(&native.0, &reference.0, &format!("{label} high"))?;
-    check(&native.1, &reference.1, &format!("{label} low"))?;
-    check(&native.2, &reference.2, &format!("{label} error"))
+    assert_same::<R, T>(&native.0, &reference.0, &format!("{label} high"))?;
+    assert_same::<R, T>(&native.1, &reference.1, &format!("{label} low"))?;
+    assert_same::<R, T>(&native.2, &reference.2, &format!("{label} error"))
 }
 
 /// Compare every expansion operation on `lanes` lanes, and status flags on single lanes.
@@ -121,12 +115,7 @@ where
                     ExpansionBinary::DivPositive => client.expansion_div_positive(a, b, &s1)?,
                 };
                 let reference = expansion_binary_impl(client, op, a, b, &s2)?;
-                same_triple::<R, T>(
-                    &native,
-                    &reference,
-                    &format!("{op:?} {label}"),
-                    op.needs_fused(),
-                )?;
+                same_triple::<R, T>(&native, &reference, &format!("{op:?} {label}"))?;
                 assert_eq!(flag(&s1)?, flag(&s2)?, "{op:?} {label} status");
             }
             let lift = IntervalOperand {
@@ -136,7 +125,7 @@ where
             let (s1, s2) = (client.interval_status()?, client.interval_status()?);
             let native = client.expansion_from_interval(lift, &s1)?;
             let reference = expansion_from_interval_impl(client, lift, &s2)?;
-            same_triple::<R, T>(&native, &reference, &format!("lift {label}"), false)?;
+            same_triple::<R, T>(&native, &reference, &format!("lift {label}"))?;
             assert_eq!(flag(&s1)?, flag(&s2)?, "lift {label} status");
             let statuses: Vec<Tensor<R>> = (0..8)
                 .map(|_| client.interval_status())
@@ -147,10 +136,10 @@ where
             assert_same::<R, T>(&native.1, &reference.1, &format!("interval upper {label}"))?;
             let native = client.expansion_normalize(a, &statuses[2])?;
             let reference = expansion_normalize_impl(client, a, &statuses[3])?;
-            same_triple::<R, T>(&native, &reference, &format!("normalize {label}"), false)?;
+            same_triple::<R, T>(&native, &reference, &format!("normalize {label}"))?;
             let native = client.expansion_point(a.high, &statuses[4])?;
             let reference = expansion_point_impl(client, a.high, &statuses[5])?;
-            same_triple::<R, T>(&native, &reference, &format!("point {label}"), false)?;
+            same_triple::<R, T>(&native, &reference, &format!("point {label}"))?;
             client.expansion_flag(a, &statuses[6])?;
             expansion_flag_impl(client, a, &statuses[7])?;
             for (k, pair) in statuses.chunks(2).enumerate() {

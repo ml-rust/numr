@@ -266,13 +266,18 @@ pub(super) mod tests {
         out
     }
 
+    /// Raw bits, with every NaN as one: which NaN an operation returns is not fixed.
+    fn raw(value: f64) -> u64 {
+        if value.is_nan() { f64::NAN } else { value }.to_bits()
+    }
+
     /// The result components and status as raw bits.
     pub(in super::super) fn bits(value: FlaggedParts<f64>) -> [u64; 4] {
         let (parts, flag) = value;
         [
-            parts.high.to_bits(),
-            parts.low.to_bits(),
-            parts.error.to_bits(),
+            raw(parts.high),
+            raw(parts.low),
+            raw(parts.error),
             flag as u64,
         ]
     }
@@ -297,12 +302,8 @@ pub(super) mod tests {
             let (span, flag) = project(value);
             let (general, general_flag) = general_project(value);
             assert_eq!(
-                [span.lo.to_bits(), span.hi.to_bits(), flag as u64],
-                [
-                    general.lo.to_bits(),
-                    general.hi.to_bits(),
-                    general_flag as u64
-                ],
+                [raw(span.lo), raw(span.hi), flag as u64],
+                [raw(general.lo), raw(general.hi), general_flag as u64],
                 "{value:?}"
             );
         }

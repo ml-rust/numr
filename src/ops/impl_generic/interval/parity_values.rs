@@ -89,39 +89,16 @@ impl Lcg {
     }
 }
 
-/// Raw element bits of a tensor.
-pub fn bits<R: Runtime<DType = DType>, T: TestFloat>(tensor: &Tensor<R>) -> Result<Vec<u64>> {
-    Ok(tensor.try_to_vec::<T>()?.into_iter().map(T::bits).collect())
-}
-
 /// Status flag value.
 pub fn flag<R: Runtime<DType = DType>>(status: &Tensor<R>) -> Result<u32> {
     status.item::<u32>()
 }
 
-/// Assert identical shapes and element bits.
-pub fn assert_same<R: Runtime<DType = DType>, T: TestFloat>(
-    native: &Tensor<R>,
-    reference: &Tensor<R>,
-    label: &str,
-) -> Result<()> {
-    if R::name() == "cuda" {
-        // GPU compilers commute operands, so which of several NaN inputs propagates is not fixed.
-        return assert_same_nan_class::<R, T>(native, reference, label);
-    }
-    assert_eq!(native.shape(), reference.shape(), "{label} shape");
-    let (native_bits, reference_bits) = (bits::<R, T>(native)?, bits::<R, T>(reference)?);
-    for (lane, (n, r)) in native_bits.iter().zip(&reference_bits).enumerate() {
-        assert_eq!(n, r, "{label} lane {lane}: native {n:#x} reference {r:#x}");
-    }
-    Ok(())
-}
-
 /// Assert identical bits, except that any two NaNs compare equal.
 ///
-/// Fused multiply-add picks among several NaN operands by instruction form,
-/// so SIMD and scalar paths of the same composition can return different NaNs.
-pub fn assert_same_nan_class<R: Runtime<DType = DType>, T: TestFloat>(
+/// Which of several NaN inputs an operation returns is not fixed: compilers commute operands,
+/// and fused multiply-add picks by instruction form.
+pub fn assert_same<R: Runtime<DType = DType>, T: TestFloat>(
     native: &Tensor<R>,
     reference: &Tensor<R>,
     label: &str,
