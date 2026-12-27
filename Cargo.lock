@@ -892,9 +892,9 @@ dependencies = [
 
 [[package]]
 name = "gmp-mpfr-sys"
-version = "1.7.2"
+version = "1.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ccedb3765adcd0183f2c4f39d9c9aae658907dd2b0bf29aedb07c66924763db"
+checksum = "04507b6ecc8be9bb3ed657d1834b98b1e2e6207629732157feed01ecbb0d5a1d"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -1338,13 +1338,14 @@ dependencies = [
 
 [[package]]
 name = "nexar"
-version = "0.2.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a5b87f2334dfc6dbbbc8ba10bc259ff330120e743ba41f5c2aa93f63435f6ea"
+checksum = "6769ea36a1b2c52475457d844bb9eb40fb3a52023397a2c8b70ede97119bca24"
 dependencies = [
  "bytes",
  "crossbeam-queue",
  "futures",
+ "half",
  "quinn",
  "rcgen",
  "rkyv",
@@ -1357,9 +1358,9 @@ dependencies = [
 
 [[package]]
 name = "nexar-nccl"
-version = "0.2.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b58c27f24ba27870e81cb4179ce934aaf6486498a5acda818b32ef6ce9c3eb71"
+checksum = "a4cc07c6c61bab72601c059244260a9dcff98d136b84995712f0f9c7366522f6"
 dependencies = [
  "cudarc",
  "gethostname",
@@ -2066,9 +2067,9 @@ dependencies = [
 
 [[package]]
 name = "rug"
-version = "1.31.0"
+version = "1.31.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dcc65e75ec4ec5673b592b42ccbd02b7b455e2a47821777d6e00cac9bf68c28b"
+checksum = "f9fb99a92aa67f58c9035a3d84681f198b4627998ea33009c0d90f21b0b28767"
 dependencies = [
  "az",
  "gmp-mpfr-sys",

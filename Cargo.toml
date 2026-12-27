@@ -74,8 +74,8 @@ half = { version = "2.7", optional = true, features = [
 ] }
 
 # Optional: Inter-node distributed communication
-nexar = { version = "0.2", optional = true }
-nexar-nccl = { version = "0.2", optional = true }
+nexar = { version = "0.3", optional = true }
+nexar-nccl = { version = "0.3", optional = true }
 tokio = { version = "1", features = ["rt"], optional = true }
 
 # Optional: CUDA backend
