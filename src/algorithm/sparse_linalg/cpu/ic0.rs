@@ -4,7 +4,7 @@
 
 use super::super::traits::validate_square_sparse;
 use super::super::types::{IcDecomposition, IcOptions};
-use super::{HostSlice, validate_cpu_dtype};
+use super::{HostSlice, sorted_rows, validate_cpu_dtype};
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::runtime::Runtime;
@@ -46,7 +46,7 @@ pub fn ic0_cpu<R: Runtime<DType = DType>>(
     let col_indices = HostSlice::<R, i64>::from_tensor(a.col_indices())?;
 
     // Work with f64 for numerical stability (single mutable copy for in-place factorization)
-    let mut l_values: Vec<f64> = match dtype {
+    let values: Vec<f64> = match dtype {
         DType::F32 => {
             let vals = HostSlice::<R, f32>::from_tensor(a.values())?;
             vals.iter().map(|&x| x as f64).collect()
@@ -57,6 +57,7 @@ pub fn ic0_cpu<R: Runtime<DType = DType>>(
         }
         _ => return Err(Error::UnsupportedDType { dtype, op: "ic0" }),
     };
+    let (col_indices, mut l_values) = sorted_rows(&row_ptrs, &col_indices, values);
 
     // Precompute diagonal index for each row in a single O(nnz) pass
     let mut diag_indices = vec![usize::MAX; n];
@@ -161,9 +162,12 @@ pub fn ic0_cpu<R: Runtime<DType = DType>>(
 
     // Apply drop tolerance if specified
     if options.drop_tolerance > 0.0 {
-        for val in &mut l_values {
-            if val.abs() < options.drop_tolerance {
-                *val = 0.0;
+        for i in 0..n {
+            for idx in row_ptrs[i] as usize..row_ptrs[i + 1] as usize {
+                let on_diagonal = col_indices[idx] as usize == i;
+                if !on_diagonal && l_values[idx].abs() < options.drop_tolerance {
+                    l_values[idx] = 0.0;
+                }
             }
         }
     }
@@ -205,7 +209,7 @@ fn extract_lower_triangle<R: Runtime<DType = DType>>(
                 continue; // Skip upper triangle
             }
             let val = l_values[idx];
-            if val.abs() >= 1e-15 {
+            if val != 0.0 {
                 new_col_indices.push(j as i64);
                 new_values.push(val);
                 count += 1;

@@ -251,6 +251,29 @@ pub trait SparseLinAlgAlgorithms<R: Runtime> {
 // Validation helpers
 // ============================================================================
 
+/// Check that compressed columns (or rows) are well formed: `major + 1`
+/// offsets growing from 0 to `nnz`, and every index below `minor`.
+pub(crate) fn validate_compressed(
+    major: usize,
+    minor: usize,
+    ptrs: &[i64],
+    indices: &[i64],
+    nnz: usize,
+) -> Result<()> {
+    let ordered = ptrs.len() == major + 1
+        && ptrs[0] == 0
+        && ptrs.windows(2).all(|pair| pair[0] <= pair[1])
+        && ptrs[major] == nnz as i64
+        && indices.len() == nnz;
+    if ordered && indices.iter().all(|&i| i >= 0 && (i as usize) < minor) {
+        return Ok(());
+    }
+    Err(crate::error::Error::InvalidArgument {
+        arg: "matrix",
+        reason: format!("offsets or indices do not describe {major} by {minor} sparse entries"),
+    })
+}
+
 /// Validate that matrix is square for factorization
 pub fn validate_square_sparse(shape: [usize; 2]) -> Result<usize> {
     let [nrows, ncols] = shape;

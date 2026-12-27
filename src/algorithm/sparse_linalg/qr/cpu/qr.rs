@@ -1,6 +1,6 @@
 //! CPU implementation of sparse Householder QR factorization
 //!
-//! Column-wise left-looking Householder QR with partial pivoting (rank detection).
+//! Column-wise left-looking Householder QR that moves dependent columns last.
 
 use crate::algorithm::sparse_linalg::qr::symbolic::sparse_qr_symbolic;
 use crate::algorithm::sparse_linalg::qr::types::{QrFactors, QrMetrics, QrOptions, QrSymbolic};
@@ -12,7 +12,7 @@ use crate::tensor::Tensor;
 
 use super::algorithm::{apply_qt, back_substitute, householder_qr};
 use super::helpers::{
-    create_r_tensor, create_vector_tensor, extract_values_f64, extract_values_f64_tensor,
+    create_r_tensor, create_tensor, extract_values_f64, extract_values_f64_tensor,
 };
 
 /// Sparse QR factorization with precomputed symbolic information (CPU)
@@ -80,7 +80,7 @@ pub fn sparse_qr_cpu_with_metrics<R: Runtime<DType = DType>>(
         householder_vectors: result.householder_vectors,
         tau: result.tau,
         r,
-        col_perm: symbolic.col_perm.clone(),
+        col_perm: result.col_perm,
         rank: result.rank,
         gpu_householder_values: None,
         gpu_tau: None,
@@ -113,108 +113,90 @@ pub fn sparse_qr_simple_cpu<R: Runtime<DType = DType>>(
     sparse_qr_cpu(a, &symbolic, options)
 }
 
-/// Solve A*x = b using precomputed QR factors (square full-rank systems)
+/// Solve A*x = b using precomputed QR factors (full column rank)
 ///
-/// Computes x = P * R^{-1} * Q^T * b
+/// Computes x = P * R^{-1} * Q^T * b. `b` is a vector `[m]` or a matrix
+/// `[m, nrhs]` with one right-hand side per column.
 pub fn sparse_qr_solve_cpu<R: Runtime<DType = DType>>(
     factors: &QrFactors<R>,
     b: &Tensor<R>,
 ) -> Result<Tensor<R>> {
-    let [m, n] = factors.r.shape;
-    let b_shape = b.shape();
-
-    if b_shape.is_empty() || b_shape[0] != m {
-        return Err(Error::ShapeMismatch {
-            expected: vec![m],
-            got: b_shape.to_vec(),
-        });
-    }
-
+    let n = factors.r.shape[1];
     if factors.rank < n {
         return Err(Error::Internal(format!(
             "sparse_qr_solve: matrix is rank-deficient (rank {} < n {})",
             factors.rank, n
         )));
     }
-
-    let b_vals = extract_values_f64_tensor(b)?;
-
-    // Step 1: Compute Q^T * b by applying Householder reflectors
-    let mut qtb = b_vals;
-    apply_qt(&factors.householder_vectors, &factors.tau, &mut qtb);
-
-    // Step 2: Back-substitute R * x = (Q^T * b)[0:n]
-    let r_col_ptrs: Vec<i64> = factors.r.col_ptrs().to_vec();
-    let r_row_indices: Vec<i64> = factors.r.row_indices().to_vec();
-    let r_values = extract_values_f64(&factors.r)?;
-
-    let mut x = vec![0.0f64; n];
-    back_substitute(n, &r_col_ptrs, &r_row_indices, &r_values, &qtb[..n], &mut x)?;
-
-    // Step 3: Apply column permutation: x_orig[col_perm[k]] = x[k]
-    let mut x_perm = vec![0.0f64; n];
-    for (k, &orig_col) in factors.col_perm.iter().enumerate() {
-        x_perm[orig_col] = x[k];
-    }
-
-    create_vector_tensor::<R>(&x_perm, b.dtype(), b.device())
+    solve_with_rank(factors, b)
 }
 
 /// Solve least-squares min ||A*x - b||_2 using QR factors (overdetermined systems)
 ///
-/// For m > n: `x = P * R[0:n, 0:n]^{-1} * (Q^T * b)[0:n]`
+/// For m > n: `x = P * R[0:n, 0:n]^{-1} * (Q^T * b)[0:n]`. When columns of A
+/// depend on others, their entries of x are zero: the residual is the smallest
+/// possible, though another x with the same residual may be shorter. `b` is a
+/// vector `[m]` or a matrix `[m, nrhs]` with one right-hand side per column.
 pub fn sparse_qr_least_squares_cpu<R: Runtime<DType = DType>>(
     factors: &QrFactors<R>,
     b: &Tensor<R>,
 ) -> Result<Tensor<R>> {
-    let [m, n] = factors.r.shape;
-    let b_shape = b.shape();
-
-    if b_shape.is_empty() || b_shape[0] != m {
-        return Err(Error::ShapeMismatch {
-            expected: vec![m],
-            got: b_shape.to_vec(),
-        });
-    }
-
     if factors.rank == 0 {
         return Err(Error::Internal(
             "sparse_qr_least_squares: matrix has zero rank".to_string(),
         ));
     }
+    solve_with_rank(factors, b)
+}
 
-    let b_vals = extract_values_f64_tensor(b)?;
+/// Solve with the leading `rank` columns of R; the other unknowns are zero
+fn solve_with_rank<R: Runtime<DType = DType>>(
+    factors: &QrFactors<R>,
+    b: &Tensor<R>,
+) -> Result<Tensor<R>> {
+    let [m, n] = factors.r.shape;
+    let rank = factors.rank;
+    let (rows, nrhs, shape) = match *b.shape() {
+        [rows] => (rows, 1, vec![n]),
+        [rows, nrhs] => (rows, nrhs, vec![n, nrhs]),
+        _ => (usize::MAX, 0, vec![]),
+    };
+    if rows != m {
+        return Err(Error::ShapeMismatch {
+            expected: vec![m],
+            got: b.shape().to_vec(),
+        });
+    }
+    if factors.householder_vectors.len() < rank {
+        return Err(Error::InvalidArgument {
+            arg: "factors",
+            reason: "hold no CPU reflectors; solve on the backend that made them".to_string(),
+        });
+    }
 
-    // Step 1: Compute Q^T * b
-    let mut qtb = b_vals;
-    apply_qt(&factors.householder_vectors, &factors.tau, &mut qtb);
-
-    // Step 2: Back-substitute R[0:rank, 0:rank] * x = (Q^T * b)[0:rank]
+    let b_values = extract_values_f64_tensor(b)?;
     let r_col_ptrs: Vec<i64> = factors.r.col_ptrs().to_vec();
     let r_row_indices: Vec<i64> = factors.r.row_indices().to_vec();
     let r_values = extract_values_f64(&factors.r)?;
 
-    let rank = factors.rank;
-    let mut x = vec![0.0f64; n];
-    back_substitute(
-        rank,
-        &r_col_ptrs,
-        &r_row_indices,
-        &r_values,
-        &qtb[..rank],
-        &mut x,
-    )?;
-    // Columns rank..n remain zero (minimum-norm solution)
-
-    // Step 3: Apply column permutation
-    let mut x_perm = vec![0.0f64; n];
-    for (k, &orig_col) in factors.col_perm.iter().enumerate() {
-        if k < n {
-            x_perm[orig_col] = x[k];
+    let mut x = vec![0.0f64; n * nrhs];
+    let mut solved = vec![0.0f64; rank];
+    for rhs in 0..nrhs {
+        let mut qtb: Vec<f64> = b_values.iter().skip(rhs).step_by(nrhs).copied().collect();
+        apply_qt(&factors.householder_vectors, &factors.tau, &mut qtb);
+        back_substitute(
+            rank,
+            &r_col_ptrs,
+            &r_row_indices,
+            &r_values,
+            &qtb[..rank],
+            &mut solved,
+        )?;
+        for (&value, &column) in solved.iter().zip(&factors.col_perm) {
+            x[column * nrhs + rhs] = value;
         }
     }
-
-    create_vector_tensor::<R>(&x_perm, b.dtype(), b.device())
+    create_tensor::<R>(&x, &shape, b.dtype(), b.device())
 }
 
 #[cfg(test)]

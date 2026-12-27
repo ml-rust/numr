@@ -740,10 +740,11 @@ __global__ void sparse_scatter_f64(
     work[row] = values[idx];
 }
 
-// Sparse AXPY: work[row_indices[i]] -= scale * values[i]
+// Sparse AXPY: work[row_indices[i]] -= *scale * values[i]
+// `scale` may point into `work`, at a row that `row_indices` does not hold
 // Uses atomic operations for thread safety
 __global__ void sparse_axpy_f32(
-    float scale,
+    const float* scale,
     const float* values,
     const int* row_indices,
     float* work,
@@ -753,11 +754,11 @@ __global__ void sparse_axpy_f32(
     if (idx >= nnz) return;
 
     int row = row_indices[idx];
-    atomicAdd(&work[row], -scale * values[idx]);
+    atomicAdd(&work[row], -*scale * values[idx]);
 }
 
 __global__ void sparse_axpy_f64(
-    double scale,
+    const double* scale,
     const double* values,
     const int* row_indices,
     double* work,
@@ -768,7 +769,7 @@ __global__ void sparse_axpy_f64(
 
     int row = row_indices[idx];
     // Note: atomicAdd for double requires compute capability >= 6.0
-    atomicAdd(&work[row], -scale * values[idx]);
+    atomicAdd(&work[row], -*scale * values[idx]);
 }
 
 // Find pivot - parallel reduction to find max absolute value
@@ -881,32 +882,49 @@ __global__ void sparse_gather_clear_f64(
     work[row] = 0.0;
 }
 
-// Divide work vector elements by pivot
-// work[row_indices[i]] /= pivot
+// Replace a pivot smaller than the threshold by the shift, keeping its sign
+// (one thread)
+__global__ void sparse_shift_pivot_f32(
+    float* pivot,
+    float threshold,
+    float shift
+) {
+    if (blockIdx.x * blockDim.x + threadIdx.x == 0 && fabsf(*pivot) < threshold) {
+        *pivot = *pivot < 0 ? -shift : shift;
+    }
+}
+
+__global__ void sparse_shift_pivot_f64(
+    double* pivot,
+    double threshold,
+    double shift
+) {
+    if (blockIdx.x * blockDim.x + threadIdx.x == 0 && fabs(*pivot) < threshold) {
+        *pivot = *pivot < 0 ? -shift : shift;
+    }
+}
+
+// Divide a column by its pivot: values[i] /= *pivot
 __global__ void sparse_divide_pivot_f32(
-    float* work,
-    const int* row_indices,
-    float inv_pivot,
+    float* values,
+    const float* pivot,
     int nnz
 ) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= nnz) return;
 
-    int row = row_indices[idx];
-    work[row] *= inv_pivot;
+    values[idx] /= *pivot;
 }
 
 __global__ void sparse_divide_pivot_f64(
-    double* work,
-    const int* row_indices,
-    double inv_pivot,
+    double* values,
+    const double* pivot,
     int nnz
 ) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= nnz) return;
 
-    int row = row_indices[idx];
-    work[row] *= inv_pivot;
+    values[idx] /= *pivot;
 }
 
 // Clear work vector at specific indices
@@ -974,7 +992,7 @@ __global__ void sparse_trsv_csc_lower_level_f32(
 
     // x[col] = b[col] / L[col,col]
     float x_col = b[col];
-    if (!unit_diagonal && fabsf(diag) > 1e-15f) {
+    if (!unit_diagonal) {
         x_col /= diag;
     }
     b[col] = x_col;
@@ -1015,7 +1033,7 @@ __global__ void sparse_trsv_csc_lower_level_f64(
     }
 
     double x_col = b[col];
-    if (!unit_diagonal && fabs(diag) > 1e-15) {
+    if (!unit_diagonal) {
         x_col /= diag;
     }
     b[col] = x_col;
@@ -1057,9 +1075,7 @@ __global__ void sparse_trsv_csc_upper_level_f32(
 
     // x[col] = b[col] / U[col,col]
     float x_col = b[col];
-    if (fabsf(diag) > 1e-15f) {
-        x_col /= diag;
-    }
+    x_col /= diag;
     b[col] = x_col;
 
     // Update b[row] for rows above diagonal: b[row] -= U[row,col] * x[col]
@@ -1095,9 +1111,7 @@ __global__ void sparse_trsv_csc_upper_level_f64(
     }
 
     double x_col = b[col];
-    if (fabs(diag) > 1e-15) {
-        x_col /= diag;
-    }
+    x_col /= diag;
     b[col] = x_col;
 
     for (int idx = col_start; idx < col_end; idx++) {

@@ -4,7 +4,7 @@
 
 use super::super::traits::validate_square_sparse;
 use super::super::types::{IluDecomposition, IluOptions, SymbolicIlu0};
-use super::{HostSlice, validate_cpu_dtype};
+use super::{HostSlice, sorted_rows, validate_cpu_dtype};
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::runtime::Runtime;
@@ -41,7 +41,7 @@ pub fn ilu0_cpu<R: Runtime<DType = DType>>(
     let col_indices = HostSlice::<R, i64>::from_tensor(a.col_indices())?;
 
     // Work with f64 for numerical stability (single mutable copy for in-place factorization)
-    let mut lu_values: Vec<f64> = match dtype {
+    let values: Vec<f64> = match dtype {
         DType::F32 => {
             let vals = HostSlice::<R, f32>::from_tensor(a.values())?;
             vals.iter().map(|&x| x as f64).collect()
@@ -52,6 +52,7 @@ pub fn ilu0_cpu<R: Runtime<DType = DType>>(
         }
         _ => return Err(Error::UnsupportedDType { dtype, op: "ilu0" }),
     };
+    let (col_indices, mut lu_values) = sorted_rows(&row_ptrs, &col_indices, values);
 
     // Precompute diagonal index for each row in a single O(nnz) pass
     let mut diag_indices = vec![usize::MAX; n];
@@ -137,9 +138,12 @@ pub fn ilu0_cpu<R: Runtime<DType = DType>>(
 
     // Apply drop tolerance if specified
     if options.drop_tolerance > 0.0 {
-        for val in &mut lu_values {
-            if val.abs() < options.drop_tolerance {
-                *val = 0.0;
+        for i in 0..n {
+            for idx in row_ptrs[i] as usize..row_ptrs[i + 1] as usize {
+                let on_diagonal = col_indices[idx] as usize == i;
+                if !on_diagonal && lu_values[idx].abs() < options.drop_tolerance {
+                    lu_values[idx] = 0.0;
+                }
             }
         }
     }
@@ -186,7 +190,7 @@ fn split_lu<R: Runtime<DType = DType>>(
             let j = col_indices[idx] as usize;
             let val = lu_values[idx];
 
-            if val.abs() < 1e-15 && drop_tolerance > 0.0 {
+            if val == 0.0 && j != i && drop_tolerance > 0.0 {
                 continue; // Skip zeros
             }
 
@@ -357,9 +361,12 @@ pub fn ilu0_numeric_cpu<R: Runtime<DType = DType>>(
 
     // Apply drop tolerance if specified
     if options.drop_tolerance > 0.0 {
-        for val in &mut lu_values {
-            if val.abs() < options.drop_tolerance {
-                *val = 0.0;
+        for i in 0..n {
+            for idx in row_ptrs[i] as usize..row_ptrs[i + 1] as usize {
+                let on_diagonal = col_indices[idx] as usize == i;
+                if !on_diagonal && lu_values[idx].abs() < options.drop_tolerance {
+                    lu_values[idx] = 0.0;
+                }
             }
         }
     }

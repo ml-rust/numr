@@ -86,20 +86,21 @@ pub unsafe fn launch_sparse_scatter_f64(
 // AXPY Operations
 // ============================================================================
 
-/// Computes: `work[row_indices[i]] -= scale * values[i]` - f32
+/// Computes: `work[row_indices[i]] -= *scale * values[i]` - f32
 ///
 /// # Safety
 ///
-/// - `values`, `row_indices`, and `work` must be valid device memory pointers on the device
+/// - `scale`, `values`, `row_indices`, and `work` must be valid device memory pointers on the device
 ///   associated with `context`.
 /// - `values` and `row_indices` must each have at least `nnz` elements.
 /// - All values in `row_indices` must be valid indices into `work` (no out-of-bounds access).
+/// - `scale` points to one element, which `row_indices` must not name if it is in `work`.
 /// - The stream must be from the same context and must not be destroyed while the kernel runs.
 pub unsafe fn launch_sparse_axpy_f32(
     context: &Arc<CudaContext>,
     stream: &GuardedStream,
     device_index: usize,
-    scale: f32,
+    scale: u64,
     values: u64,
     row_indices: u64,
     work: u64,
@@ -120,20 +121,21 @@ pub unsafe fn launch_sparse_axpy_f32(
     Ok(())
 }
 
-/// Computes: `work[row_indices[i]] -= scale * values[i]` - f64
+/// Computes: `work[row_indices[i]] -= *scale * values[i]` - f64
 ///
 /// # Safety
 ///
-/// - `values`, `row_indices`, and `work` must be valid device memory pointers on the device
+/// - `scale`, `values`, `row_indices`, and `work` must be valid device memory pointers on the device
 ///   associated with `context`.
 /// - `values` and `row_indices` must each have at least `nnz` elements.
 /// - All values in `row_indices` must be valid indices into `work` (no out-of-bounds access).
+/// - `scale` points to one element, which `row_indices` must not name if it is in `work`.
 /// - The stream must be from the same context and must not be destroyed while the kernel runs.
 pub unsafe fn launch_sparse_axpy_f64(
     context: &Arc<CudaContext>,
     stream: &GuardedStream,
     device_index: usize,
-    scale: f64,
+    scale: u64,
     values: u64,
     row_indices: u64,
     work: u64,
@@ -226,22 +228,48 @@ pub unsafe fn launch_sparse_gather_clear_f64(
 // Divide by Pivot Operations
 // ============================================================================
 
-/// Computes: `work[row_indices[i]] *= inv_pivot` - f32
+/// Replaces `*pivot` by `shift` with the same sign when it is below `threshold` - f32
 ///
 /// # Safety
 ///
-/// - `work` and `row_indices` must be valid device memory pointers on the device associated
+/// - `pivot` must be a valid device pointer to one element on the device associated with
+///   `context`.
+/// - The stream must be from the same context and must not be destroyed while the kernel runs.
+pub unsafe fn launch_sparse_shift_pivot_f32(
+    context: &Arc<CudaContext>,
+    stream: &GuardedStream,
+    device_index: usize,
+    pivot: u64,
+    threshold: f32,
+    shift: f32,
+) -> Result<()> {
+    let module = get_or_load_module(context, device_index, SPARSE_LINALG_MODULE)?;
+    let func = get_kernel_function(&module, "sparse_shift_pivot_f32")?;
+    let cfg = launch_config((1, 1, 1), (1, 1, 1), 0);
+
+    let mut builder = stream.launch_builder(&func);
+    builder.arg(&pivot);
+    builder.arg(&threshold);
+    builder.arg(&shift);
+    // SAFETY: `pivot` is a valid device pointer to one element (ensured by caller)
+    unsafe { builder.launch(cfg) }.map_err(|e| launch_error("sparse_shift_pivot_f32", e))?;
+    Ok(())
+}
+
+/// Computes: `values[i] /= *pivot` - f32
+///
+/// # Safety
+///
+/// - `values` and `pivot` must be valid device memory pointers on the device associated
 ///   with `context`.
-/// - `row_indices` must have at least `nnz` elements.
-/// - All values in `row_indices` must be valid indices into `work` (no out-of-bounds access).
+/// - `values` must have at least `nnz` elements, none of which is `pivot`.
 /// - The stream must be from the same context and must not be destroyed while the kernel runs.
 pub unsafe fn launch_sparse_divide_pivot_f32(
     context: &Arc<CudaContext>,
     stream: &GuardedStream,
     device_index: usize,
-    work: u64,
-    row_indices: u64,
-    inv_pivot: f32,
+    values: u64,
+    pivot: u64,
     nnz: i32,
 ) -> Result<()> {
     let module = get_or_load_module(context, device_index, SPARSE_LINALG_MODULE)?;
@@ -249,31 +277,56 @@ pub unsafe fn launch_sparse_divide_pivot_f32(
     let cfg = launch_config((grid_size(nnz as u32), 1, 1), (BLOCK_SIZE, 1, 1), 0);
 
     let mut builder = stream.launch_builder(&func);
-    builder.arg(&work);
-    builder.arg(&row_indices);
-    builder.arg(&inv_pivot);
+    builder.arg(&values);
+    builder.arg(&pivot);
     builder.arg(&nnz);
     // SAFETY: All pointers are valid device pointers with correct sizes (ensured by caller)
     unsafe { builder.launch(cfg) }.map_err(|e| launch_error("sparse_divide_pivot_f32", e))?;
     Ok(())
 }
 
-/// Computes: `work[row_indices[i]] *= inv_pivot` - f64
+/// Replaces `*pivot` by `shift` with the same sign when it is below `threshold` - f64
 ///
 /// # Safety
 ///
-/// - `work` and `row_indices` must be valid device memory pointers on the device associated
+/// - `pivot` must be a valid device pointer to one element on the device associated with
+///   `context`.
+/// - The stream must be from the same context and must not be destroyed while the kernel runs.
+pub unsafe fn launch_sparse_shift_pivot_f64(
+    context: &Arc<CudaContext>,
+    stream: &GuardedStream,
+    device_index: usize,
+    pivot: u64,
+    threshold: f64,
+    shift: f64,
+) -> Result<()> {
+    let module = get_or_load_module(context, device_index, SPARSE_LINALG_MODULE)?;
+    let func = get_kernel_function(&module, "sparse_shift_pivot_f64")?;
+    let cfg = launch_config((1, 1, 1), (1, 1, 1), 0);
+
+    let mut builder = stream.launch_builder(&func);
+    builder.arg(&pivot);
+    builder.arg(&threshold);
+    builder.arg(&shift);
+    // SAFETY: `pivot` is a valid device pointer to one element (ensured by caller)
+    unsafe { builder.launch(cfg) }.map_err(|e| launch_error("sparse_shift_pivot_f64", e))?;
+    Ok(())
+}
+
+/// Computes: `values[i] /= *pivot` - f64
+///
+/// # Safety
+///
+/// - `values` and `pivot` must be valid device memory pointers on the device associated
 ///   with `context`.
-/// - `row_indices` must have at least `nnz` elements.
-/// - All values in `row_indices` must be valid indices into `work` (no out-of-bounds access).
+/// - `values` must have at least `nnz` elements, none of which is `pivot`.
 /// - The stream must be from the same context and must not be destroyed while the kernel runs.
 pub unsafe fn launch_sparse_divide_pivot_f64(
     context: &Arc<CudaContext>,
     stream: &GuardedStream,
     device_index: usize,
-    work: u64,
-    row_indices: u64,
-    inv_pivot: f64,
+    values: u64,
+    pivot: u64,
     nnz: i32,
 ) -> Result<()> {
     let module = get_or_load_module(context, device_index, SPARSE_LINALG_MODULE)?;
@@ -281,9 +334,8 @@ pub unsafe fn launch_sparse_divide_pivot_f64(
     let cfg = launch_config((grid_size(nnz as u32), 1, 1), (BLOCK_SIZE, 1, 1), 0);
 
     let mut builder = stream.launch_builder(&func);
-    builder.arg(&work);
-    builder.arg(&row_indices);
-    builder.arg(&inv_pivot);
+    builder.arg(&values);
+    builder.arg(&pivot);
     builder.arg(&nnz);
     // SAFETY: All pointers are valid device pointers with correct sizes (ensured by caller)
     unsafe { builder.launch(cfg) }.map_err(|e| launch_error("sparse_divide_pivot_f64", e))?;
