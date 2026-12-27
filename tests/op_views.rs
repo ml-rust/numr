@@ -175,6 +175,14 @@ macro_rules! calls {
             let on: Vec<$mask> = numbers(24, 18).iter().map(|&v| <$mask>::from(v > 0.3)).collect();
             put::<R, $mask>(&on, &[4, 6], lay, &device)
         };
+        let scatter_index = &{
+            // Unique row indices per column so parallel scatter has a single
+            // well-defined output without relying on thread write order.
+            let perm: Vec<i64> = (0..24)
+                .map(|k| ((k / 6 + k % 6) % 4) as i64)
+                .collect();
+            put::<R, i64>(&perm, &[4, 6], lay, &device)
+        };
         let mut out: Vec<(&'static str, Outcome)> = vec![];
         push_all! { R, out,
             c.abs(a); c.neg(a); c.sign(a); c.square(a); c.exp(a); c.exp2(a); c.expm1(a);
@@ -218,7 +226,7 @@ macro_rules! calls {
             c.repeat(a, &[2, 3]); c.repeat_interleave(a, 2, Some(0)); c.repeat_interleave(a, 3, Some(1));
             c.pad(a, &[1, 2, 3, 0], 0.5); c.pad_mode(a, &[1, 2], PadMode::Reflect); c.pad_mode(a, &[2, 2], PadMode::Replicate);
             c.roll(a, 2, 1); c.roll(a, -1, 0); c.unfold(a, 1, 3, 2);
-            c.gather(a, 0, index); c.gather(a, 1, columns); c.scatter(a, 0, index, b);
+            c.gather(a, 0, index); c.gather(a, 1, columns); c.scatter(a, 0, scatter_index, b);
             c.index_select(a, 0, few); c.index_select(a, 1, few); c.index_select(t3, 1, few);
             c.index_put(a, 0, &Tensor::<R>::from_slice(&[2i64, 0], &[2], &device)?, &f(&[2, 6], 20));
             c.take(a, flat); c.put(a, &Tensor::<R>::from_slice(&[3i64, 17, 8], &[3], &device)?, &f(&[3], 21));

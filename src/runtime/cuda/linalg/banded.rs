@@ -179,6 +179,7 @@ pub fn solve_banded_impl(
                     x_col_ptr,
                     x_ptr,
                     n,
+                    nrhs,
                     rhs,
                 )
             };

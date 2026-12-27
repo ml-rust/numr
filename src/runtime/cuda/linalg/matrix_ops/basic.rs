@@ -125,6 +125,7 @@ pub fn inverse_impl(client: &CudaClient, a: &Tensor<CudaRuntime>) -> Result<Tens
                 x_ptr,
                 inv_ptr,
                 n,
+                n,
                 col,
             )
         };
