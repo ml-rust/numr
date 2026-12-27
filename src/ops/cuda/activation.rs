@@ -2,7 +2,7 @@
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::ops::ActivationOps;
-use crate::ops::activation::normalize_softmax_dim;
+use crate::ops::activation::{normalize_softmax_dim, validate_softmax_bwd};
 use crate::ops::impl_generic::activation::{
     dropout_impl, gelu_erf_impl, gelu_erf_mul_bwd_impl, gelu_erf_mul_impl, log_softmax_impl,
     prelu_impl, softmax_with_bias_impl, softplus_impl,
@@ -309,6 +309,8 @@ impl ActivationOps<CudaRuntime> for CudaClient {
         let ndim = grad.ndim();
         let dim_idx =
             normalize_softmax_dim(ndim, dim).ok_or(Error::InvalidDimension { dim, ndim })?;
+
+        validate_softmax_bwd(grad, output)?;
 
         let grad_contig = ensure_contiguous(grad)?;
         let output_contig = ensure_contiguous(output)?;

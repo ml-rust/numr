@@ -5,6 +5,7 @@ use crate::algorithm::linalg::validate_matrix_2d;
 use crate::dtype::Element;
 use crate::error::Result;
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Upper triangular part of a matrix
@@ -33,11 +34,11 @@ fn triu_typed<T: Element>(
 ) -> Result<Tensor<CpuRuntime>> {
     let device = client.device();
     // Single allocation: clone input, then zero out the lower triangle in-place
-    let mut data: Vec<T> = a.to_vec();
+    let mut data: Vec<T> = host_vec(&a)?;
 
     for row in 0..m {
         // Zero columns below the diagonal: col < row + diagonal
-        let threshold = (row as i64 + diagonal).max(0) as usize;
+        let threshold = (row as i64).saturating_add(diagonal).max(0) as usize;
         let end = threshold.min(n);
         for col in 0..end {
             data[row * n + col] = T::zero();
@@ -73,11 +74,11 @@ fn tril_typed<T: Element>(
 ) -> Result<Tensor<CpuRuntime>> {
     let device = client.device();
     // Single allocation: clone input, then zero out the upper triangle in-place
-    let mut data: Vec<T> = a.to_vec();
+    let mut data: Vec<T> = host_vec(&a)?;
 
     for row in 0..m {
         // Zero columns above the diagonal: col > row + diagonal
-        let threshold = (row as i64 + diagonal + 1).max(0) as usize;
+        let threshold = (row as i64 + 1).saturating_add(diagonal).max(0) as usize;
         let start = threshold.min(n);
         for col in start..n {
             data[row * n + col] = T::zero();

@@ -3,7 +3,8 @@
 use crate::dtype::DType;
 use crate::error::Result;
 use crate::ops::common::quasirandom::{
-    validate_halton_params, validate_latin_hypercube_params, validate_sobol_params,
+    validate_halton_params, validate_latin_hypercube_params, validate_point_index_u32,
+    validate_sobol_params,
 };
 use crate::ops::traits::QuasiRandomOps;
 use crate::random::next_call_seed;
@@ -26,6 +27,7 @@ impl QuasiRandomOps<CudaRuntime> for CudaClient {
         dtype: DType,
     ) -> Result<Tensor<CudaRuntime>> {
         validate_sobol_params(n_points, dimension, dtype, SUPPORTED_DTYPES, "sobol")?;
+        validate_point_index_u32(skip, n_points, "sobol")?;
 
         // ── Sobol direction-vector cache ──────────────────────────────────────
         //
@@ -128,6 +130,7 @@ impl QuasiRandomOps<CudaRuntime> for CudaClient {
         dtype: DType,
     ) -> Result<Tensor<CudaRuntime>> {
         validate_halton_params(n_points, dimension, dtype, SUPPORTED_DTYPES, "halton")?;
+        validate_point_index_u32(skip, n_points, "halton")?;
 
         // Allocate output: shape [n_points, dimension]
         let shape = vec![n_points, dimension];

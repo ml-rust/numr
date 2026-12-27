@@ -40,7 +40,10 @@ pub(crate) fn native_slice_assign(
 
     let src_dim_size = src.shape()[dim];
     let dst_dim_size = dst.shape()[dim];
-    if start + src_dim_size > dst_dim_size {
+    if start
+        .checked_add(src_dim_size)
+        .is_none_or(|end| end > dst_dim_size)
+    {
         return Err(Error::InvalidArgument {
             arg: "start",
             reason: format!(

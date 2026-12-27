@@ -4,6 +4,7 @@
 //! (`gather_kernel`), N-dimensional coordinates in the last index dimension
 //! (`gather_nd_kernel`), and paired row/column vectors (`gather_2d_kernel`).
 
+use super::walk::for_each_indexed;
 use crate::dtype::Element;
 
 /// Gather elements along a dimension using an index tensor.
@@ -21,7 +22,8 @@ use crate::dtype::Element;
 ///
 /// # Safety
 /// - All pointers must be valid for the specified shapes
-/// - `indices` must contain valid indices within bounds of `shape[dim]`
+/// - `index_shape` must have the rank of `shape` and may be longer than it only
+///   on `dim`
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn gather_kernel<T: Element>(
@@ -32,56 +34,13 @@ pub unsafe fn gather_kernel<T: Element>(
     index_shape: &[usize],
     dim: usize,
 ) {
-    let ndim = shape.len();
-    if ndim == 0 {
-        return;
-    }
-
-    // Compute strides for input tensor (row-major)
-    let mut a_strides = vec![1usize; ndim];
-    for i in (0..ndim - 1).rev() {
-        a_strides[i] = a_strides[i + 1] * shape[i + 1];
-    }
-
-    // Compute strides for index/output tensor (row-major)
-    let mut idx_strides = vec![1usize; ndim];
-    for i in (0..ndim - 1).rev() {
-        idx_strides[i] = idx_strides[i + 1] * index_shape[i + 1];
-    }
-
-    let total = index_shape.iter().product::<usize>();
-
-    // Iterate over all output positions
-    for out_idx in 0..total {
-        // Convert linear index to multi-dimensional indices
-        let mut remaining = out_idx;
-        let mut multi_idx = vec![0usize; ndim];
-        for d in 0..ndim {
-            multi_idx[d] = remaining / idx_strides[d];
-            remaining %= idx_strides[d];
-        }
-
-        // Get the index value from the indices tensor
-        let index_val = *indices.add(out_idx);
-        if index_val < 0 || index_val as usize >= shape[dim] {
-            // Out of bounds - set to zero (could also panic)
-            *out.add(out_idx) = T::zero();
-            continue;
-        }
-
-        // Compute source position: replace multi_idx[dim] with index_val
-        let mut src_offset = 0;
-        for d in 0..ndim {
-            let coord = if d == dim {
-                index_val as usize
-            } else {
-                multi_idx[d]
-            };
-            src_offset += coord * a_strides[d];
-        }
-
-        *out.add(out_idx) = *a.add(src_offset);
-    }
+    for_each_indexed(indices, shape, index_shape, dim, |element, position| {
+        *out.add(element) = match position {
+            Some(position) => *a.add(position),
+            // Out of bounds: zero.
+            None => T::zero(),
+        };
+    });
 }
 
 /// Gather elements using N-dimensional indices.

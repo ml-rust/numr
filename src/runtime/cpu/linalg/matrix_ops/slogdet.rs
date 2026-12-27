@@ -9,6 +9,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::Result;
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Sign and log-absolute-determinant via LU decomposition
@@ -49,7 +50,7 @@ fn slogdet_typed<T: Element + LinalgElement>(
 
     // Compute LU decomposition
     let lu_decomp = lu_decompose_impl(client, a)?;
-    let lu_data: Vec<T> = lu_decomp.lu.to_vec();
+    let lu_data: Vec<T> = host_vec(&lu_decomp.lu)?;
 
     // Start with sign from row swaps
     let mut sign_val: f64 = if lu_decomp.num_swaps % 2 == 0 {

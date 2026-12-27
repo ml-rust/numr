@@ -12,6 +12,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::Result;
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Eigendecomposition for symmetric matrices using Jacobi algorithm
@@ -67,7 +68,7 @@ fn eig_decompose_symmetric_typed<T: Element + LinalgElement>(
 
     // Handle 1x1 matrix
     if n == 1 {
-        let a_data: Vec<T> = a.to_vec();
+        let a_data: Vec<T> = host_vec(&a)?;
         let eigenvalues = Tensor::<CpuRuntime>::from_slice(&[a_data[0]], &[1], device)?;
         let eigenvectors = Tensor::<CpuRuntime>::from_slice(&[T::one()], &[1, 1], device)?;
         return Ok(EigenDecomposition {
@@ -78,7 +79,7 @@ fn eig_decompose_symmetric_typed<T: Element + LinalgElement>(
 
     // Copy input to working matrix (will be modified in-place)
     // We symmetrize by using only lower triangle: A[i,j] = A[j,i] for i > j
-    let a_data: Vec<T> = a.to_vec();
+    let a_data: Vec<T> = host_vec(&a)?;
     let mut work: Vec<T> = vec![T::zero(); n * n];
     for i in 0..n {
         for j in 0..=i {

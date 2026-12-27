@@ -6,6 +6,7 @@ use super::zero_tolerance;
 use crate::algorithm::sparse::validate_sparse_operands;
 use crate::dtype::Element;
 use crate::error::Result;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Generic merge implementation for CSC element-wise operations
@@ -70,12 +71,12 @@ where
     }
 
     // Read CSC data
-    let a_col_ptrs_data: Vec<i64> = a_col_ptrs.to_vec();
-    let a_row_indices_data: Vec<i64> = a_row_indices.to_vec();
-    let a_values_data: Vec<T> = a_values.to_vec();
-    let b_col_ptrs_data: Vec<i64> = b_col_ptrs.to_vec();
-    let b_row_indices_data: Vec<i64> = b_row_indices.to_vec();
-    let b_values_data: Vec<T> = b_values.to_vec();
+    let a_col_ptrs_data: Vec<i64> = host_vec(&a_col_ptrs)?;
+    let a_row_indices_data: Vec<i64> = host_vec(&a_row_indices)?;
+    let a_values_data: Vec<T> = host_vec(&a_values)?;
+    let b_col_ptrs_data: Vec<i64> = host_vec(&b_col_ptrs)?;
+    let b_row_indices_data: Vec<i64> = host_vec(&b_row_indices)?;
+    let b_values_data: Vec<T> = host_vec(&b_values)?;
 
     // Build result CSC
     let mut out_col_ptrs: Vec<i64> = Vec::with_capacity(ncols + 1);

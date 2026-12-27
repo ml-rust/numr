@@ -14,6 +14,7 @@ use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::ops::{BinaryOps, MatmulOps, RandomOps, ReduceOps, ShapeOps, UnaryOps};
 use crate::runtime::Runtime;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 // ============================================================================
@@ -195,9 +196,15 @@ fn validate_dirichlet_inputs<R: Runtime<DType = DType>>(
 
     // Extract alpha parameters (small user-provided vector, OK to transfer)
     let alpha_data: Vec<f64> = match dtype {
-        DType::F32 => alpha.to_vec::<f32>().iter().map(|&x| x as f64).collect(),
-        DType::F64 => alpha.to_vec::<f64>(),
-        _ => alpha.to_vec::<f32>().iter().map(|&x| x as f64).collect(),
+        DType::F32 => host_vec::<f32, _>(&alpha)?
+            .iter()
+            .map(|&x| x as f64)
+            .collect(),
+        DType::F64 => host_vec::<f64, _>(&alpha)?,
+        _ => host_vec::<f32, _>(&alpha)?
+            .iter()
+            .map(|&x| x as f64)
+            .collect(),
     };
 
     for (i, &a) in alpha_data.iter().enumerate() {

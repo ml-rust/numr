@@ -5,6 +5,7 @@
 //! wide so a running total the output dtype cannot hold does not wrap.
 
 use super::super::scatter_reduce_int::scatter_reduce_int_kernel;
+use super::walk::for_each_indexed;
 use crate::dtype::Element;
 use crate::ops::ScatterReduceOp;
 
@@ -26,6 +27,8 @@ use crate::ops::ScatterReduceOp;
 ///
 /// # Safety
 /// - All pointers must be valid for the specified shapes
+/// - `index_shape` must have the rank of `shape` and may be longer than it only
+///   on `dim`
 /// - `out` must not alias with `a`
 #[inline]
 #[allow(clippy::too_many_arguments)]
@@ -48,50 +51,12 @@ pub unsafe fn scatter_kernel<T: Element>(
     // First, copy a to out
     std::ptr::copy_nonoverlapping(a, out, a_numel);
 
-    // Compute strides for output tensor (row-major)
-    let mut out_strides = vec![1usize; ndim];
-    for i in (0..ndim - 1).rev() {
-        out_strides[i] = out_strides[i + 1] * shape[i + 1];
-    }
-
-    // Compute strides for index/src tensor (row-major)
-    let mut idx_strides = vec![1usize; ndim];
-    for i in (0..ndim - 1).rev() {
-        idx_strides[i] = idx_strides[i + 1] * index_shape[i + 1];
-    }
-
-    let total = index_shape.iter().product::<usize>();
-
-    // Scatter src values to out at index positions
-    for src_idx in 0..total {
-        // Convert linear index to multi-dimensional indices
-        let mut remaining = src_idx;
-        let mut multi_idx = vec![0usize; ndim];
-        for d in 0..ndim {
-            multi_idx[d] = remaining / idx_strides[d];
-            remaining %= idx_strides[d];
+    // Scatter src values to out at index positions. Out-of-bounds ones skip.
+    for_each_indexed(indices, shape, index_shape, dim, |element, position| {
+        if let Some(position) = position {
+            *out.add(position) = *src.add(element);
         }
-
-        // Get the index value from the indices tensor
-        let index_val = *indices.add(src_idx);
-        if index_val < 0 || index_val as usize >= shape[dim] {
-            // Out of bounds - skip
-            continue;
-        }
-
-        // Compute destination position: replace multi_idx[dim] with index_val
-        let mut dst_offset = 0;
-        for d in 0..ndim {
-            let coord = if d == dim {
-                index_val as usize
-            } else {
-                multi_idx[d]
-            };
-            dst_offset += coord * out_strides[d];
-        }
-
-        *out.add(dst_offset) = *src.add(src_idx);
-    }
+    });
 }
 
 /// Scatter values with reduction into a destination tensor.
@@ -111,6 +76,8 @@ pub unsafe fn scatter_kernel<T: Element>(
 ///
 /// # Safety
 /// - All pointers must be valid for the specified shapes
+/// - `index_shape` must have the rank of `shape` and may be longer than it only
+///   on `dim`
 /// - `counts` must be valid if op == Mean and include_self == false
 #[inline]
 #[allow(clippy::too_many_arguments)]
@@ -198,49 +165,14 @@ pub unsafe fn scatter_reduce_kernel<T: Element>(
         }
     }
 
-    // Compute strides for output tensor (row-major)
-    let mut out_strides = vec![1usize; ndim];
-    for i in (0..ndim - 1).rev() {
-        out_strides[i] = out_strides[i + 1] * shape[i + 1];
-    }
-
-    // Compute strides for index/src tensor (row-major)
-    let mut idx_strides = vec![1usize; ndim];
-    for i in (0..ndim - 1).rev() {
-        idx_strides[i] = idx_strides[i + 1] * index_shape[i + 1];
-    }
-
-    let total = index_shape.iter().product::<usize>();
-
     // Scatter with reduction
-    for src_idx in 0..total {
-        // Convert linear index to multi-dimensional indices
-        let mut remaining = src_idx;
-        let mut multi_idx = vec![0usize; ndim];
-        for d in 0..ndim {
-            multi_idx[d] = remaining / idx_strides[d];
-            remaining %= idx_strides[d];
-        }
-
-        // Get the index value from the indices tensor
-        let index_val = *indices.add(src_idx);
-        if index_val < 0 || index_val as usize >= shape[dim] {
+    for_each_indexed(indices, shape, index_shape, dim, |element, position| {
+        let Some(dst_offset) = position else {
             // Out of bounds - skip
-            continue;
-        }
+            return;
+        };
 
-        // Compute destination position: replace multi_idx[dim] with index_val
-        let mut dst_offset = 0;
-        for d in 0..ndim {
-            let coord = if d == dim {
-                index_val as usize
-            } else {
-                multi_idx[d]
-            };
-            dst_offset += coord * out_strides[d];
-        }
-
-        let src_val = *src.add(src_idx);
+        let src_val = *src.add(element);
         let dst_val = *out.add(dst_offset);
 
         // Apply reduction operation
@@ -269,7 +201,7 @@ pub unsafe fn scatter_reduce_kernel<T: Element>(
         if op == ScatterReduceOp::Mean && !counts.is_null() {
             *counts.add(dst_offset) += 1;
         }
-    }
+    });
 
     // Finalize Mean: divide by count
     if op == ScatterReduceOp::Mean && !counts.is_null() {

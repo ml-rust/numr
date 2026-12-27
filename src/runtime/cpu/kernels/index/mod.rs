@@ -6,6 +6,7 @@ pub mod gather;
 pub mod masked;
 pub mod scatter;
 pub mod select;
+pub(super) mod walk;
 
 pub use bincount::{bincount_kernel, max_i64_kernel};
 pub use embedding::embedding_lookup_kernel;

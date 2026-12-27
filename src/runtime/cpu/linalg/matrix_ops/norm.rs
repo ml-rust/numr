@@ -9,6 +9,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::Result;
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Matrix norm implementation
@@ -48,7 +49,7 @@ fn frobenius_norm_typed<T: Element + LinalgElement>(
     a: &Tensor<CpuRuntime>,
 ) -> Result<Tensor<CpuRuntime>> {
     let device = client.device();
-    let a_data: Vec<T> = a.to_vec();
+    let a_data: Vec<T> = host_vec(&a)?;
 
     // Sum of squares of all elements
     let mut sum_sq = T::zero();
@@ -69,7 +70,7 @@ fn spectral_norm_typed<T: Element + LinalgElement>(
 
     // Compute SVD to get singular values
     let svd = svd_decompose_impl(client, a)?;
-    let s_data: Vec<T> = svd.s.to_vec();
+    let s_data: Vec<T> = host_vec(&svd.s)?;
 
     // Find maximum singular value
     let mut max_sv = T::zero();
@@ -91,7 +92,7 @@ fn nuclear_norm_typed<T: Element + LinalgElement>(
 
     // Compute SVD to get singular values
     let svd = svd_decompose_impl(client, a)?;
-    let s_data: Vec<T> = svd.s.to_vec();
+    let s_data: Vec<T> = host_vec(&svd.s)?;
 
     // Sum of singular values
     let mut sum_sv = T::zero();

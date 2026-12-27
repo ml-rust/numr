@@ -6,6 +6,7 @@ use super::zero_tolerance;
 use crate::algorithm::sparse::validate_sparse_operands;
 use crate::dtype::Element;
 use crate::error::Result;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Generic merge implementation for COO element-wise operations
@@ -64,25 +65,25 @@ where
         return Ok((empty_rows, empty_cols, empty_vals));
     } else if a_nnz == 0 {
         // A is empty, B is not - apply B transformation
-        let b_vals: Vec<T> = b_values.to_vec();
+        let b_vals: Vec<T> = host_vec(&b_values)?;
         let transformed_vals: Vec<T> = b_vals.iter().map(|&v| only_b_op(v)).collect();
         let out_vals = Tensor::from_slice(&transformed_vals, &[transformed_vals.len()], device)?;
         return Ok((b_row_indices.clone(), b_col_indices.clone(), out_vals));
     } else if b_nnz == 0 {
         // B is empty, A is not - apply A transformation (usually identity)
-        let a_vals: Vec<T> = a_values.to_vec();
+        let a_vals: Vec<T> = host_vec(&a_values)?;
         let transformed_vals: Vec<T> = a_vals.iter().map(|&v| only_a_op(v)).collect();
         let out_vals = Tensor::from_slice(&transformed_vals, &[transformed_vals.len()], device)?;
         return Ok((a_row_indices.clone(), a_col_indices.clone(), out_vals));
     }
 
     // Both non-empty - proceed with merge
-    let a_rows: Vec<i64> = a_row_indices.to_vec();
-    let a_cols: Vec<i64> = a_col_indices.to_vec();
-    let a_vals: Vec<T> = a_values.to_vec();
-    let b_rows: Vec<i64> = b_row_indices.to_vec();
-    let b_cols: Vec<i64> = b_col_indices.to_vec();
-    let b_vals: Vec<T> = b_values.to_vec();
+    let a_rows: Vec<i64> = host_vec(&a_row_indices)?;
+    let a_cols: Vec<i64> = host_vec(&a_col_indices)?;
+    let a_vals: Vec<T> = host_vec(&a_values)?;
+    let b_rows: Vec<i64> = host_vec(&b_row_indices)?;
+    let b_cols: Vec<i64> = host_vec(&b_col_indices)?;
+    let b_vals: Vec<T> = host_vec(&b_values)?;
 
     // Concatenate triplets with source tag (true=from A, false=from B)
     let mut triplets: Vec<(i64, i64, T, bool)> = Vec::new();
@@ -221,12 +222,12 @@ where
     }
 
     // Read COO data
-    let a_rows: Vec<i64> = a_row_indices.to_vec();
-    let a_cols: Vec<i64> = a_col_indices.to_vec();
-    let a_vals: Vec<T> = a_values.to_vec();
-    let b_rows: Vec<i64> = b_row_indices.to_vec();
-    let b_cols: Vec<i64> = b_col_indices.to_vec();
-    let b_vals: Vec<T> = b_values.to_vec();
+    let a_rows: Vec<i64> = host_vec(&a_row_indices)?;
+    let a_cols: Vec<i64> = host_vec(&a_col_indices)?;
+    let a_vals: Vec<T> = host_vec(&a_values)?;
+    let b_rows: Vec<i64> = host_vec(&b_row_indices)?;
+    let b_cols: Vec<i64> = host_vec(&b_col_indices)?;
+    let b_vals: Vec<T> = host_vec(&b_values)?;
 
     // Sort both by (row, col) if not already sorted
     let mut a_triplets: Vec<(i64, i64, T)> = a_rows

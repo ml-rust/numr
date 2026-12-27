@@ -3,9 +3,10 @@
 //! Provides `apply_unary`, `apply_binary`, and `apply_ternary` helpers that
 //! apply scalar functions element-wise over tensors with proper error handling.
 
-use crate::dtype::DType;
+use crate::dtype::{DType, Element};
 use crate::error::{Error, Result};
 use crate::runtime::cpu::{CpuDevice, CpuRuntime};
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 // ============================================================================
@@ -23,18 +24,18 @@ where
 {
     match x.dtype() {
         DType::F32 => {
-            let data: Vec<f32> = x.to_vec();
+            let data: Vec<f32> = host_vec(&x)?;
             let result: Vec<f32> = data.iter().map(|&v| f(v as f64) as f32).collect();
             Tensor::from_slice(&result, x.shape(), device)
         }
         DType::F64 => {
-            let data: Vec<f64> = x.to_vec();
+            let data: Vec<f64> = host_vec(&x)?;
             let result: Vec<f64> = data.iter().map(|&v| f(v)).collect();
             Tensor::from_slice(&result, x.shape(), device)
         }
         #[cfg(feature = "f16")]
         DType::F16 => {
-            let data: Vec<half::f16> = x.to_vec();
+            let data: Vec<half::f16> = host_vec(&x)?;
             let result: Vec<half::f16> = data
                 .iter()
                 .map(|&v| half::f16::from_f64(f(v.to_f64())))
@@ -43,7 +44,7 @@ where
         }
         #[cfg(feature = "f16")]
         DType::BF16 => {
-            let data: Vec<half::bf16> = x.to_vec();
+            let data: Vec<half::bf16> = host_vec(&x)?;
             let result: Vec<half::bf16> = data
                 .iter()
                 .map(|&v| half::bf16::from_f64(f(v.to_f64())))
@@ -52,7 +53,7 @@ where
         }
         #[cfg(feature = "fp8")]
         DType::FP8E4M3 => {
-            let data: Vec<crate::dtype::FP8E4M3> = x.to_vec();
+            let data: Vec<crate::dtype::FP8E4M3> = host_vec(&x)?;
             let result: Vec<crate::dtype::FP8E4M3> = data
                 .iter()
                 .map(|&v| crate::dtype::FP8E4M3::from_f32(f(v.to_f32() as f64) as f32))
@@ -61,7 +62,7 @@ where
         }
         #[cfg(feature = "fp8")]
         DType::FP8E5M2 => {
-            let data: Vec<crate::dtype::FP8E5M2> = x.to_vec();
+            let data: Vec<crate::dtype::FP8E5M2> = host_vec(&x)?;
             let result: Vec<crate::dtype::FP8E5M2> = data
                 .iter()
                 .map(|&v| crate::dtype::FP8E5M2::from_f32(f(v.to_f32() as f64) as f32))
@@ -91,8 +92,8 @@ where
 
     match a.dtype() {
         DType::F32 => {
-            let a_data: Vec<f32> = a.to_vec();
-            let b_data: Vec<f32> = b.to_vec();
+            let a_data: Vec<f32> = host_vec(&a)?;
+            let b_data: Vec<f32> = host_vec(&b)?;
             let result: Vec<f32> = a_data
                 .iter()
                 .zip(b_data.iter())
@@ -101,8 +102,8 @@ where
             Tensor::from_slice(&result, a.shape(), device)
         }
         DType::F64 => {
-            let a_data: Vec<f64> = a.to_vec();
-            let b_data: Vec<f64> = b.to_vec();
+            let a_data: Vec<f64> = host_vec(&a)?;
+            let b_data: Vec<f64> = host_vec(&b)?;
             let result: Vec<f64> = a_data
                 .iter()
                 .zip(b_data.iter())
@@ -112,8 +113,8 @@ where
         }
         #[cfg(feature = "f16")]
         DType::F16 => {
-            let a_data: Vec<half::f16> = a.to_vec();
-            let b_data: Vec<half::f16> = b.to_vec();
+            let a_data: Vec<half::f16> = host_vec(&a)?;
+            let b_data: Vec<half::f16> = host_vec(&b)?;
             let result: Vec<half::f16> = a_data
                 .iter()
                 .zip(b_data.iter())
@@ -123,8 +124,8 @@ where
         }
         #[cfg(feature = "f16")]
         DType::BF16 => {
-            let a_data: Vec<half::bf16> = a.to_vec();
-            let b_data: Vec<half::bf16> = b.to_vec();
+            let a_data: Vec<half::bf16> = host_vec(&a)?;
+            let b_data: Vec<half::bf16> = host_vec(&b)?;
             let result: Vec<half::bf16> = a_data
                 .iter()
                 .zip(b_data.iter())
@@ -134,8 +135,8 @@ where
         }
         #[cfg(feature = "fp8")]
         DType::FP8E4M3 => {
-            let a_data: Vec<crate::dtype::FP8E4M3> = a.to_vec();
-            let b_data: Vec<crate::dtype::FP8E4M3> = b.to_vec();
+            let a_data: Vec<crate::dtype::FP8E4M3> = host_vec(&a)?;
+            let b_data: Vec<crate::dtype::FP8E4M3> = host_vec(&b)?;
             let result: Vec<crate::dtype::FP8E4M3> =
                 a_data
                     .iter()
@@ -150,8 +151,8 @@ where
         }
         #[cfg(feature = "fp8")]
         DType::FP8E5M2 => {
-            let a_data: Vec<crate::dtype::FP8E5M2> = a.to_vec();
-            let b_data: Vec<crate::dtype::FP8E5M2> = b.to_vec();
+            let a_data: Vec<crate::dtype::FP8E5M2> = host_vec(&a)?;
+            let b_data: Vec<crate::dtype::FP8E5M2> = host_vec(&b)?;
             let result: Vec<crate::dtype::FP8E5M2> =
                 a_data
                     .iter()
@@ -225,31 +226,33 @@ where
         });
     }
 
+    fn typed<T: Element, F: Fn(f64, f64, f64) -> f64>(
+        [a, b, c]: [&Tensor<CpuRuntime>; 3],
+        device: &CpuDevice,
+        f: F,
+    ) -> Result<Tensor<CpuRuntime>> {
+        let (a_data, b_data, c_data) = (host_vec::<T, _>(a)?, host_vec::<T, _>(b)?, host_vec(c)?);
+        let result: Vec<T> = a_data
+            .iter()
+            .zip(&b_data)
+            .zip(&c_data)
+            .map(|((av, bv), cv): (_, &T)| T::from_f64(f(av.to_f64(), bv.to_f64(), cv.to_f64())))
+            .collect();
+        Tensor::from_slice(&result, a.shape(), device)
+    }
+
+    let operands = [a, b, c];
     match a.dtype() {
-        DType::F32 => {
-            let a_data: Vec<f32> = a.to_vec();
-            let b_data: Vec<f32> = b.to_vec();
-            let c_data: Vec<f32> = c.to_vec();
-            let result: Vec<f32> = a_data
-                .iter()
-                .zip(b_data.iter())
-                .zip(c_data.iter())
-                .map(|((&av, &bv), &cv)| f(av as f64, bv as f64, cv as f64) as f32)
-                .collect();
-            Tensor::from_slice(&result, a.shape(), device)
-        }
-        DType::F64 => {
-            let a_data: Vec<f64> = a.to_vec();
-            let b_data: Vec<f64> = b.to_vec();
-            let c_data: Vec<f64> = c.to_vec();
-            let result: Vec<f64> = a_data
-                .iter()
-                .zip(b_data.iter())
-                .zip(c_data.iter())
-                .map(|((&av, &bv), &cv)| f(av, bv, cv))
-                .collect();
-            Tensor::from_slice(&result, a.shape(), device)
-        }
+        DType::F32 => typed::<f32, F>(operands, device, f),
+        DType::F64 => typed::<f64, F>(operands, device, f),
+        #[cfg(feature = "f16")]
+        DType::F16 => typed::<half::f16, F>(operands, device, f),
+        #[cfg(feature = "f16")]
+        DType::BF16 => typed::<half::bf16, F>(operands, device, f),
+        #[cfg(feature = "fp8")]
+        DType::FP8E4M3 => typed::<crate::dtype::FP8E4M3, F>(operands, device, f),
+        #[cfg(feature = "fp8")]
+        DType::FP8E5M2 => typed::<crate::dtype::FP8E5M2, F>(operands, device, f),
         _ => unreachable!("dtype validated by caller"),
     }
 }

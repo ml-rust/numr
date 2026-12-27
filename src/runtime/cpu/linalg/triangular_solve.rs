@@ -12,6 +12,7 @@ use crate::algorithm::linalg::{
 };
 use crate::dtype::{DType, Element};
 use crate::error::{Error, Result};
+use crate::runtime::host_vec;
 use crate::runtime::{RuntimeClient, ensure_contiguous};
 use crate::tensor::Tensor;
 
@@ -84,8 +85,8 @@ fn solve_typed<T: Element + LinalgElement>(
     triangle: Triangle,
 ) -> Result<Tensor<CpuRuntime>> {
     let (n, m) = (shape.n, shape.nrhs);
-    let a_data: Vec<T> = a.try_to_vec()?;
-    let b_data: Vec<T> = b.try_to_vec()?;
+    let a_data: Vec<T> = host_vec(&a)?;
+    let b_data: Vec<T> = host_vec(&b)?;
     let mut x: Vec<T> = vec![T::zero(); shape.out_numel()];
 
     let (mat, rhs) = (n * n, n * m);

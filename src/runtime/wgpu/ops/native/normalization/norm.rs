@@ -4,6 +4,7 @@ use super::super::helpers::*;
 use crate::error::{Error, Result};
 use crate::ops::common::group_norm_channels_per_group;
 use crate::runtime::ensure_contiguous;
+use crate::runtime::last_extent;
 use crate::runtime::wgpu::shaders::norm;
 use crate::runtime::wgpu::{WgpuClient, WgpuRuntime};
 use crate::tensor::Tensor;
@@ -23,7 +24,7 @@ pub(crate) fn native_rms_norm(
         ));
     }
 
-    let hidden_size = shape[shape.len() - 1];
+    let hidden_size = last_extent(shape)?;
     let batch_size: usize = shape[..shape.len() - 1].iter().product();
 
     let a_contig = ensure_contiguous(a)?;
@@ -80,7 +81,7 @@ pub(crate) fn native_layer_norm(
         ));
     }
 
-    let hidden_size = shape[shape.len() - 1];
+    let hidden_size = last_extent(shape)?;
     let batch_size: usize = shape[..shape.len() - 1].iter().product();
 
     let a_contig = ensure_contiguous(a)?;

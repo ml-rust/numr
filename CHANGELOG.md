@@ -14,6 +14,26 @@ version. Every later entry is a delta against the one below it.
 
 ## [Unreleased]
 
+### Changed
+
+- `gather`, `scatter` and integer `scatter_reduce` on the CPU no longer allocate for every element, and run about ten times faster.
+- `histogram` without a range refuses data that contain an infinity. Pass a finite range to count them.
+- `sobol` refuses a `skip` past the 32-bit length of the sequence on every backend, where the CPU and CUDA repeated points.
+
+### Fixed
+
+- `gather`, `scatter`, `softmax_bwd` and `matmul_bias` with an empty batch no longer read or write outside their tensors when the shapes do not match.
+- `narrow`, `reshape`, `broadcast_to` and `slice_assign` refuse sizes whose product or sum overflows.
+- Linear algebra, special function, sparse and `unique` operations on the CPU accept transposed and sliced tensors instead of panicking.
+- `betainc` and `betaincinv` on the CPU accept `F16`, `BF16` and the `FP8` types instead of panicking.
+- `histogram` finds the range of data that lie very close together or repeat one very large value.
+- `solve` on the CPU refuses a right-hand side of more than two axes, where it ignored the extra axes.
+- Convolutions refuse a kernel of size zero, and strides, dilations and paddings too large for a 32-bit integer.
+- `rms_norm` and `layer_norm` refuse a scalar input instead of panicking.
+- `randint` on the CPU draws from ranges wider than `i64::MAX`, and WebGPU refuses a range wider than 32 bits instead of truncating it.
+- `roll` returns an empty tensor unchanged instead of dividing by zero.
+- `triu` and `tril` accept any diagonal offset.
+
 ## [1.2.0] - 2026-12-10
 
 ### Added

@@ -3,6 +3,7 @@
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::ops::{BinaryOps, ReduceOps, ScalarOps, TypeConversionOps, UnaryOps, UtilityOps};
+use crate::runtime::common::statistics_common::{histogram_data_range, validate_histogram_range};
 use crate::runtime::cuda::{CudaClient, CudaRuntime};
 use crate::tensor::Tensor;
 
@@ -38,7 +39,7 @@ pub fn histogram_impl(
     let numel = a.numel();
 
     if numel == 0 {
-        let (min_val, max_val) = range.unwrap_or((0.0, 1.0));
+        let (min_val, max_val) = validate_histogram_range(range.unwrap_or((0.0, 1.0)))?;
         let hist = Tensor::<CudaRuntime>::zeros(&[bins], DType::I64, &client.device)?;
         let edges = create_bin_edges(client, min_val, max_val, bins, dtype)?;
         return Ok((hist, edges));
@@ -53,26 +54,15 @@ pub fn histogram_impl(
     };
 
     // Determine range (compute on GPU, read scalars)
-    let (min_val, max_val) = if let Some((min, max)) = range {
-        if min >= max {
-            return Err(Error::InvalidArgument {
-                arg: "range",
-                reason: format!("Range min ({}) must be less than max ({})", min, max),
-            });
-        }
-        (min, max)
+    let (min_val, max_val) = if let Some(range) = range {
+        validate_histogram_range(range)?
     } else {
         let min_tensor = client.min(&flat_f32, &[], false)?;
         let max_tensor = client.max(&flat_f32, &[], false)?;
         let min_val = read_scalar_f64(&min_tensor)?;
         let max_val = read_scalar_f64(&max_tensor)?;
 
-        // Handle case where all values are the same
-        if (min_val - max_val).abs() < f64::EPSILON {
-            (min_val - 0.5, max_val + 0.5)
-        } else {
-            (min_val, max_val)
-        }
+        histogram_data_range(min_val, max_val)?
     };
 
     // Compute on GPU:

@@ -9,6 +9,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::Result;
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Schur decomposition using QR iteration
@@ -50,7 +51,7 @@ fn schur_decompose_typed<T: Element + LinalgElement>(
     }
 
     if n == 1 {
-        let data: Vec<T> = a.to_vec();
+        let data: Vec<T> = host_vec(&a)?;
         return Ok(SchurDecomposition {
             z: Tensor::<CpuRuntime>::from_slice(&[T::one()], &[1, 1], device)?,
             t: Tensor::<CpuRuntime>::from_slice(&data, &[1, 1], device)?,
@@ -58,7 +59,7 @@ fn schur_decompose_typed<T: Element + LinalgElement>(
     }
 
     // Copy input to working matrix T (will become the Schur form)
-    let mut t_data: Vec<T> = a.to_vec();
+    let mut t_data: Vec<T> = host_vec(&a)?;
 
     // Initialize Z as identity matrix
     let mut z_data: Vec<T> = vec![T::zero(); n * n];

@@ -13,6 +13,7 @@ use crate::runtime::cuda::kernels::{
 };
 use crate::runtime::cuda::{CudaClient, CudaRuntime};
 use crate::runtime::ensure_contiguous;
+use crate::runtime::last_extent;
 use crate::tensor::Tensor;
 
 impl NormalizationOps<CudaRuntime> for CudaClient {
@@ -34,7 +35,7 @@ impl NormalizationOps<CudaRuntime> for CudaClient {
 
         // Weight must be 1D with size matching input's last dimension
         let input_shape = input.shape();
-        let hidden_size = input_shape[input_shape.len() - 1];
+        let hidden_size = last_extent(input_shape)?;
         if weight.shape() != [hidden_size] {
             return Err(Error::ShapeMismatch {
                 expected: vec![hidden_size],
@@ -108,7 +109,7 @@ impl NormalizationOps<CudaRuntime> for CudaClient {
 
         // Weight and bias must be 1D with size matching input's last dimension
         let input_shape = input.shape();
-        let hidden_size = input_shape[input_shape.len() - 1];
+        let hidden_size = last_extent(input_shape)?;
         if weight.shape() != [hidden_size] {
             return Err(Error::ShapeMismatch {
                 expected: vec![hidden_size],
@@ -265,7 +266,7 @@ impl NormalizationOps<CudaRuntime> for CudaClient {
 
         // Weight must be 1D with size matching input's last dimension
         let x_shape = x.shape();
-        let hidden_size = x_shape[x_shape.len() - 1];
+        let hidden_size = last_extent(x_shape)?;
         if weight.shape() != [hidden_size] {
             return Err(Error::ShapeMismatch {
                 expected: vec![hidden_size],
@@ -346,7 +347,7 @@ impl NormalizationOps<CudaRuntime> for CudaClient {
             });
         }
 
-        let hidden_size = grad_shape[grad_shape.len() - 1];
+        let hidden_size = last_extent(grad_shape)?;
         if weight.shape() != [hidden_size] {
             return Err(Error::ShapeMismatch {
                 expected: vec![hidden_size],
@@ -416,7 +417,7 @@ impl NormalizationOps<CudaRuntime> for CudaClient {
 
         // Weight and bias must be 1D with size matching input's last dimension
         let x_shape = x.shape();
-        let hidden_size = x_shape[x_shape.len() - 1];
+        let hidden_size = last_extent(x_shape)?;
         if weight.shape() != [hidden_size] {
             return Err(Error::ShapeMismatch {
                 expected: vec![hidden_size],
@@ -512,7 +513,7 @@ impl NormalizationOps<CudaRuntime> for CudaClient {
             });
         }
 
-        let hidden_size = grad_shape[grad_shape.len() - 1];
+        let hidden_size = last_extent(grad_shape)?;
         if weight.shape() != [hidden_size] || bias.shape() != [hidden_size] {
             return Err(Error::ShapeMismatch {
                 expected: vec![hidden_size],

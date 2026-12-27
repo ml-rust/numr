@@ -348,7 +348,7 @@ impl<R: Runtime> Tensor<R> {
     /// - [`Error::InvalidArgument`] if `shape` holds a different element count.
     /// - [`Error::NotContiguous`] if the tensor is a strided view.
     pub fn reshape(&self, shape: &[usize]) -> Result<Self> {
-        let new_count: usize = shape.iter().product();
+        let new_count = checked_numel(shape)?;
         if new_count != self.numel() {
             return Err(Error::InvalidArgument {
                 arg: "shape",

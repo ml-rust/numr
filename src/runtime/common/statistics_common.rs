@@ -155,6 +155,41 @@ pub fn compute_bin_edges_f64(min_val: f64, max_val: f64, bins: usize) -> Vec<f64
     (0..=bins).map(|i| min_val + i as f64 * bin_width).collect()
 }
 
+/// Checks a histogram range given by the caller.
+///
+/// # Errors
+///
+/// [`Error::InvalidArgument`] unless both ends are finite and `min < max`.
+pub fn validate_histogram_range((min, max): (f64, f64)) -> Result<(f64, f64)> {
+    if min < max && (max - min).is_finite() {
+        return Ok((min, max));
+    }
+    Err(Error::InvalidArgument {
+        arg: "range",
+        reason: format!("range min ({min}) must be less than max ({max}), and both finite"),
+    })
+}
+
+/// The histogram range of data whose smallest and largest values are given.
+///
+/// Data of one repeated value gets a range around it, wide enough to have bins
+/// at the precision of that value.
+///
+/// # Errors
+///
+/// [`Error::InvalidArgument`] when the data hold a NaN or an infinity.
+pub fn histogram_data_range(min: f64, max: f64) -> Result<(f64, f64)> {
+    let half = if min == max {
+        (min.abs() * 1e-3).max(0.5)
+    } else {
+        0.0
+    };
+    validate_histogram_range((min - half, max + half)).map_err(|_| Error::InvalidArgument {
+        arg: "a",
+        reason: format!("the data run from {min} to {max}: give a finite range to count them in"),
+    })
+}
+
 /// Compute the bin index for a value given histogram parameters.
 ///
 /// # Arguments

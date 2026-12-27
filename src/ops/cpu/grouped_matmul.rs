@@ -9,6 +9,7 @@ use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::ops::{GemmActivation, GroupedMatmulOps, MatmulOps, ShapeOps};
 use crate::runtime::cpu::{CpuClient, CpuRuntime};
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Validates the grouped shapes and returns `(total_rows, k, n, num_groups)`.
@@ -94,7 +95,7 @@ fn grouped_matmul_cpu(
         )?);
     }
 
-    let offsets = group_offsets.to_vec::<i32>();
+    let offsets = host_vec::<i32, _>(&group_offsets)?;
 
     // The groups partition the rows in order, so concatenating their results is
     // the output. Building it this way keeps the whole path dtype-generic

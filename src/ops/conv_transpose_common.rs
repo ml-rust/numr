@@ -17,8 +17,8 @@ use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::ops::PaddingMode;
 use crate::ops::conv_common::{
-    validate_1d_tensor, validate_3d_tensor, validate_float_dtype, validate_positive,
-    validate_same_dtype,
+    explicit_padding_1d, validate_1d_tensor, validate_3d_tensor, validate_conv_axis,
+    validate_float_dtype, validate_positive, validate_same_dtype,
 };
 
 /// Parameters for `conv_transpose1d` after validation.
@@ -144,7 +144,20 @@ pub fn validate_conv_transpose1d(
             reason: format!("{OP}: input channels ({c_in}) must be divisible by groups ({groups})"),
         });
     }
-    let c_out = weight_shape[1] * groups;
+    let c_out = weight_shape[1]
+        .checked_mul(groups)
+        .ok_or_else(|| Error::InvalidArgument {
+            arg: "groups",
+            reason: format!("{OP}: {groups} groups give too many output channels"),
+        })?;
+    validate_conv_axis(
+        length,
+        kernel_size,
+        stride,
+        dilation,
+        explicit_padding_1d(padding),
+        OP,
+    )?;
 
     if output_padding >= stride.max(dilation) {
         return Err(Error::InvalidArgument {

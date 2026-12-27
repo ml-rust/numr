@@ -9,6 +9,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::Result;
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Polar decomposition: A = U @ P using SVD
@@ -50,9 +51,9 @@ fn polar_decompose_typed<T: Element + LinalgElement>(
     // Compute SVD: A = U_svd @ S @ V^T
     let svd = client.svd_decompose(a)?;
 
-    let u_svd: Vec<T> = svd.u.to_vec();
-    let s_data: Vec<T> = svd.s.to_vec();
-    let vt_data: Vec<T> = svd.vt.to_vec();
+    let u_svd: Vec<T> = host_vec(&svd.u)?;
+    let s_data: Vec<T> = host_vec(&svd.s)?;
+    let vt_data: Vec<T> = host_vec(&svd.vt)?;
 
     // U = U_svd @ V^T
     let mut u_data: Vec<T> = vec![T::zero(); n * n];

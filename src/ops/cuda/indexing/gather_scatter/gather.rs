@@ -1,6 +1,7 @@
 //! `gather` and `gather_2d` for the CUDA runtime.
 
 use crate::error::{Error, Result};
+use crate::ops::common::validate_gather_extents;
 use crate::runtime::cuda::kernels::{launch_gather, launch_gather_2d};
 use crate::runtime::cuda::{CudaClient, CudaRuntime};
 use crate::runtime::{compute_contiguous_strides, ensure_contiguous};
@@ -26,13 +27,8 @@ pub fn gather(
         });
     }
 
-    // Validate index tensor has same number of dimensions
-    if index_i64.ndim() != ndim {
-        return Err(Error::ShapeMismatch {
-            expected: a.shape().to_vec(),
-            got: index_i64.shape().to_vec(),
-        });
-    }
+    // Off the gather axis, every index coordinate must address the input.
+    validate_gather_extents(a.shape(), index_i64.shape(), dim)?;
 
     let dtype = a.dtype();
     let a_contig = ensure_contiguous(a)?;

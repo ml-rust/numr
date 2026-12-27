@@ -8,6 +8,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::{Error, Result};
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Khatri-Rao product (column-wise Kronecker): A ⊙ B
@@ -61,8 +62,8 @@ fn khatri_rao_typed<T: Element + LinalgElement>(
     k: usize,
 ) -> Result<Tensor<CpuRuntime>> {
     let device = client.device();
-    let a_data: Vec<T> = a.to_vec();
-    let b_data: Vec<T> = b.to_vec();
+    let a_data: Vec<T> = host_vec(&a)?;
+    let b_data: Vec<T> = host_vec(&b)?;
 
     let m_out = m * n;
     let mut out: Vec<T> = vec![T::zero(); m_out * k];

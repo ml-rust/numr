@@ -3,6 +3,11 @@
 //! This module contains helper types and functions for activation operations.
 //! The actual operations are defined in the `TensorOps` trait.
 
+use crate::dtype::DType;
+use crate::error::{Error, Result};
+use crate::runtime::{Runtime, validate_binary_dtypes};
+use crate::tensor::Tensor;
+
 /// Activation function kind
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -34,6 +39,25 @@ pub fn normalize_softmax_dim(ndim: usize, dim: isize) -> Option<usize> {
         let d = ndim as isize + dim;
         if d >= 0 { Some(d as usize) } else { None }
     }
+}
+
+/// Checks that `grad` and `output` of a softmax backward pass have one shape and
+/// one dtype. The kernels read both by the extents of `grad`.
+///
+/// # Errors
+///
+/// [`Error::ShapeMismatch`] or [`Error::DTypeMismatch`] when they differ.
+pub fn validate_softmax_bwd<R: Runtime<DType = DType>>(
+    grad: &Tensor<R>,
+    output: &Tensor<R>,
+) -> Result<()> {
+    if grad.shape() != output.shape() {
+        return Err(Error::ShapeMismatch {
+            expected: grad.shape().to_vec(),
+            got: output.shape().to_vec(),
+        });
+    }
+    validate_binary_dtypes(grad, output).map(|_| ())
 }
 
 #[cfg(test)]

@@ -30,6 +30,7 @@ use crate::algorithm::sparse::{validate_dtype_match, validate_spgemm_shapes, zer
 use crate::dtype::Element;
 use crate::error::Result;
 use crate::runtime::cpu::{CpuClient, CpuRuntime};
+use crate::runtime::host_vec;
 use crate::sparse::CsrData;
 use crate::tensor::Tensor;
 use std::collections::{HashMap, HashSet};
@@ -60,13 +61,13 @@ fn esc_spgemm_typed<T: Element>(
     n: usize,
     device: &<CpuRuntime as crate::runtime::Runtime>::Device,
 ) -> Result<CsrData<CpuRuntime>> {
-    let a_row_ptrs: Vec<i64> = a_csr.row_ptrs.to_vec();
-    let a_col_indices: Vec<i64> = a_csr.col_indices.to_vec();
-    let a_values: Vec<T> = a_csr.values.to_vec();
+    let a_row_ptrs: Vec<i64> = host_vec(&a_csr.row_ptrs)?;
+    let a_col_indices: Vec<i64> = host_vec(&a_csr.col_indices)?;
+    let a_values: Vec<T> = host_vec(&a_csr.values)?;
 
-    let b_row_ptrs: Vec<i64> = b_csr.row_ptrs.to_vec();
-    let b_col_indices: Vec<i64> = b_csr.col_indices.to_vec();
-    let b_values: Vec<T> = b_csr.values.to_vec();
+    let b_row_ptrs: Vec<i64> = host_vec(&b_csr.row_ptrs)?;
+    let b_col_indices: Vec<i64> = host_vec(&b_csr.col_indices)?;
+    let b_values: Vec<T> = host_vec(&b_csr.values)?;
 
     // ========================================================================
     // PHASE 1: Symbolic (Count NNZ per output row)

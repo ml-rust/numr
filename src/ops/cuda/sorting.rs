@@ -236,8 +236,7 @@ impl SortingOps<CudaRuntime> for CudaClient {
         }
 
         // Flatten and make contiguous
-        let a_flat = a.reshape(&[numel])?;
-        let a_contig = ensure_contiguous(&a_flat)?;
+        let a_contig = ensure_contiguous(a)?.reshape(&[numel])?;
 
         // Sort first
         let sorted_tensor = self.sort(&a_contig, 0, false)?;
@@ -313,7 +312,7 @@ impl SortingOps<CudaRuntime> for CudaClient {
         let unique_count = unique.numel();
 
         // Compute inverse indices via searchsorted (GPU-native)
-        let a_flat = a.reshape(&[numel])?;
+        let a_flat = ensure_contiguous(a)?.reshape(&[numel])?;
         let inverse = self.searchsorted(&unique, &a_flat, false)?;
 
         // Count occurrences using GPU bincount kernel (no CPU round-trip)

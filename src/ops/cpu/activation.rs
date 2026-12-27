@@ -7,7 +7,7 @@ use crate::ops::impl_generic::activation::{
 };
 use crate::ops::{
     ActivationOps, BinaryOps, CompareOps, ConditionalOps, ScalarOps, UnaryOps,
-    activation::normalize_softmax_dim,
+    activation::{normalize_softmax_dim, validate_softmax_bwd},
 };
 use crate::runtime::cpu::{
     CpuClient, CpuRuntime,
@@ -275,6 +275,8 @@ impl ActivationOps<CpuRuntime> for CpuClient {
         let ndim = grad.ndim();
         let dim_idx =
             normalize_softmax_dim(ndim, dim).ok_or(Error::InvalidDimension { dim, ndim })?;
+
+        validate_softmax_bwd(grad, output)?;
 
         let grad_contig = ensure_contiguous(grad)?;
         let output_contig = ensure_contiguous(output)?;

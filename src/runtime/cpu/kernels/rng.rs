@@ -117,14 +117,15 @@ pub(crate) fn sample_normal(rng: &mut Xoshiro256) -> f64 {
 #[inline(always)]
 pub(crate) fn sample_uniform_int(rng: &mut Xoshiro256, low: i64, high: i64) -> i64 {
     debug_assert!(low < high);
-    let range = (high - low) as u64;
+    // Wraps to the right unsigned distance when the signed one does not fit.
+    let range = high.wrapping_sub(low) as u64;
     // Largest multiple of `range` that fits in u64: reject anything >= limit.
     // For power-of-2 ranges, limit == 0 (wraps), so the loop always accepts on first try.
     let limit = range.wrapping_neg() % range; // = (2^64 - range) % range = 2^64 % range
     loop {
         let raw = rng.next();
         if raw >= limit {
-            return low + (raw % range) as i64;
+            return low.wrapping_add((raw % range) as i64);
         }
     }
 }

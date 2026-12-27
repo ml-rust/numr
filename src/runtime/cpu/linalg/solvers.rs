@@ -4,11 +4,13 @@ use super::super::jacobi::LinalgElement;
 use super::super::{CpuClient, CpuRuntime};
 use super::decompositions::lu_decompose_impl;
 use crate::algorithm::linalg::{
-    linalg_demote, linalg_promote, validate_linalg_dtype, validate_square_matrix,
+    linalg_demote, linalg_promote, validate_linalg_dtype, validate_matrix_2d,
+    validate_square_matrix,
 };
 use crate::dtype::{DType, Element};
 use crate::error::{Error, Result};
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Solve Ax = b using LU decomposition
@@ -47,15 +49,15 @@ fn solve_typed<T: Element + LinalgElement>(
 
     // Compute LU decomposition
     let lu_decomp = lu_decompose_impl(client, a)?;
-    let lu_data: Vec<T> = lu_decomp.lu.to_vec();
-    let pivots_data: Vec<i64> = lu_decomp.pivots.to_vec();
+    let lu_data: Vec<T> = host_vec(&lu_decomp.lu)?;
+    let pivots_data: Vec<i64> = host_vec(&lu_decomp.pivots)?;
 
     // Handle 1D or 2D b
     let b_shape = b.shape();
     let (b_rows, num_rhs) = if b_shape.len() == 1 {
         (b_shape[0], 1)
     } else {
-        (b_shape[0], b_shape[1])
+        validate_matrix_2d(b_shape)?
     };
 
     if b_rows != n {
@@ -65,7 +67,7 @@ fn solve_typed<T: Element + LinalgElement>(
         });
     }
 
-    let b_data: Vec<T> = b.to_vec();
+    let b_data: Vec<T> = host_vec(&b)?;
     let mut x: Vec<T> = vec![T::zero(); n * num_rhs];
 
     for rhs in 0..num_rhs {

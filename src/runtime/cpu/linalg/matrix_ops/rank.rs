@@ -7,6 +7,7 @@ use crate::algorithm::linalg::{linalg_promote, validate_linalg_dtype, validate_m
 use crate::dtype::{DType, Element};
 use crate::error::Result;
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Matrix rank via singular value thresholding
@@ -39,7 +40,7 @@ fn matrix_rank_typed<T: Element + LinalgElement>(
 
     // Use QR decomposition to estimate rank (R diagonal gives singular value bounds)
     let qr = qr_decompose_impl(client, a, true)?;
-    let r_data: Vec<T> = qr.r.to_vec();
+    let r_data: Vec<T> = host_vec(&qr.r)?;
 
     let k = m.min(n);
 

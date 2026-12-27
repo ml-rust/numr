@@ -2,6 +2,7 @@
 
 use super::super::helpers::*;
 use crate::error::{Error, Result};
+use crate::ops::common::validate_gather_extents;
 use crate::runtime::wgpu::shaders::index;
 use crate::runtime::wgpu::shaders::linear_grid::element_count_u32;
 use crate::runtime::wgpu::{WgpuClient, WgpuRuntime};
@@ -30,6 +31,9 @@ pub(crate) fn native_gather(
             "gather: WebGPU implementation supports max 4 dimensions".to_string(),
         ));
     }
+
+    // Off the gather axis, every index coordinate must address the input.
+    validate_gather_extents(shape, indices.shape(), dim)?;
 
     // Output shape is same as index shape
     let indices_i32 = ensure_i32_indices(client, indices)?;

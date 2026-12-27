@@ -159,7 +159,10 @@ pub fn validate_condensed_length(
     arg_name: &'static str,
     op: &'static str,
 ) -> Result<()> {
-    let expected = n * (n - 1) / 2;
+    // An `n` too large to count its pairs matches no vector.
+    let expected = n
+        .checked_mul(n.saturating_sub(1))
+        .map_or(usize::MAX, |pairs| pairs / 2);
     if actual != expected {
         return Err(Error::InvalidArgument {
             arg: arg_name,

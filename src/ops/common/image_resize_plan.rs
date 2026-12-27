@@ -103,6 +103,10 @@ pub struct ResizePlan {
 impl ResizePlan {
     /// Output element count.
     pub fn numel(&self) -> usize {
+        // The other extents of an empty image may be too large to multiply.
+        if self.out_dims.contains(&0) {
+            return 0;
+        }
         self.out_dims.iter().product()
     }
 

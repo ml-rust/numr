@@ -11,6 +11,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::Result;
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// SVD decomposition using One-Sided Jacobi algorithm
@@ -72,7 +73,7 @@ fn svd_decompose_typed<T: Element + LinalgElement>(
     // Get input data, transposing if needed
     let mut b: Vec<T> = if transpose {
         // Transpose input: A[i,j] -> A^T[j,i]
-        let a_data: Vec<T> = a.to_vec();
+        let a_data: Vec<T> = host_vec(&a)?;
         let mut b_transposed = vec![T::zero(); work_m * work_n];
         for i in 0..m {
             for j in 0..n {
@@ -81,7 +82,7 @@ fn svd_decompose_typed<T: Element + LinalgElement>(
         }
         b_transposed
     } else {
-        a.to_vec()
+        host_vec(a)?
     };
 
     let work_k = work_m.min(work_n);
