@@ -14,6 +14,10 @@ version. Every later entry is a delta against the one below it.
 
 ## [Unreleased]
 
+### Added
+
+- WebGPU adds, subtracts, multiplies, divides, concatenates and stacks 64-bit complex tensors.
+
 ### Fixed
 
 - Convolution with a bias in BF16 rounds once on CUDA devices without BF16 tensor cores, where it rounded before adding the bias.

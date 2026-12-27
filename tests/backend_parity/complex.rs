@@ -7,7 +7,7 @@ use crate::backend_parity::helpers::with_wgpu_backend;
 use numr::dtype::Complex64;
 #[cfg(feature = "wgpu")]
 use numr::error::Error;
-use numr::ops::{BinaryOps, ComplexOps, UnaryOps};
+use numr::ops::{BinaryOps, ComplexOps, ShapeOps, UnaryOps};
 #[cfg(feature = "wgpu")]
 use numr::prelude::DType;
 use numr::runtime::Runtime;
@@ -368,53 +368,13 @@ fn test_complex64_binary_ops_parity() {
             Tensor::<numr::runtime::wgpu::WgpuRuntime>::from_slice(&b_div_data, &[2], &wgpu_device)
                 .unwrap();
 
-        let wgpu_add: Option<Vec<Complex64>> = match wgpu_client.add(&wgpu_a, &wgpu_b) {
-            Ok(t) => Some(t.to_vec()),
-            Err(Error::UnsupportedDType { dtype, op }) => {
-                // Intentional exception: backend does not implement Complex64 path yet.
-                assert_eq!(
-                    dtype,
-                    DType::Complex64,
-                    "unexpected unsupported dtype for op `{op}`"
-                );
-                None
-            }
-            Err(e) => panic!("unexpected WGPU add error: {e}"),
-        };
-        let wgpu_mul: Option<Vec<Complex64>> = match wgpu_client.mul(&wgpu_a, &wgpu_b) {
-            Ok(t) => Some(t.to_vec()),
-            Err(Error::UnsupportedDType { dtype, op }) => {
-                assert_eq!(
-                    dtype,
-                    DType::Complex64,
-                    "unexpected unsupported dtype for op `{op}`"
-                );
-                None
-            }
-            Err(e) => panic!("unexpected WGPU mul error: {e}"),
-        };
-        let wgpu_div: Option<Vec<Complex64>> = match wgpu_client.div(&wgpu_a, &wgpu_b_div) {
-            Ok(t) => Some(t.to_vec()),
-            Err(Error::UnsupportedDType { dtype, op }) => {
-                assert_eq!(
-                    dtype,
-                    DType::Complex64,
-                    "unexpected unsupported dtype for op `{op}`"
-                );
-                None
-            }
-            Err(e) => panic!("unexpected WGPU div error: {e}"),
-        };
+        let wgpu_add: Vec<Complex64> = wgpu_client.add(&wgpu_a, &wgpu_b).unwrap().to_vec();
+        let wgpu_mul: Vec<Complex64> = wgpu_client.mul(&wgpu_a, &wgpu_b).unwrap().to_vec();
+        let wgpu_div: Vec<Complex64> = wgpu_client.div(&wgpu_a, &wgpu_b_div).unwrap().to_vec();
 
-        if let Some(wgpu_add) = &wgpu_add {
-            assert_complex_close(&cpu_add, wgpu_add, 1e-4, "complex_add_wgpu");
-        }
-        if let Some(wgpu_mul) = &wgpu_mul {
-            assert_complex_close(&cpu_mul, wgpu_mul, 1e-4, "complex_mul_wgpu");
-        }
-        if let Some(wgpu_div) = &wgpu_div {
-            assert_complex_close(&cpu_div, wgpu_div, 1e-4, "complex_div_wgpu");
-        }
+        assert_complex_close(&cpu_add, &wgpu_add, 1e-6, "complex_add_wgpu");
+        assert_complex_close(&cpu_mul, &wgpu_mul, 1e-6, "complex_mul_wgpu");
+        assert_complex_close(&cpu_div, &wgpu_div, 1e-6, "complex_div_wgpu");
     });
 }
 
@@ -517,6 +477,60 @@ fn test_complex64_unary_ops_parity() {
         }
         if let Some(wgpu_sqrt) = &wgpu_sqrt {
             assert_complex_close(&cpu_sqrt, wgpu_sqrt, 1e-4, "complex_sqrt_wgpu");
+        }
+    });
+}
+
+/// Sums, differences, products and quotients of a matrix with a row and with
+/// itself, and joins along each dimension.
+fn complex_arithmetic_and_joins<R, C>(client: &C, device: &R::Device) -> Vec<Vec<Complex64>>
+where
+    R: Runtime<DType = numr::dtype::DType>,
+    C: BinaryOps<R> + ShapeOps<R>,
+{
+    let value = |i: usize, k: f32| Complex64::new((i as f32 * k).sin(), 1.5 + (i as f32).cos());
+    let matrix: Vec<Complex64> = (0..15).map(|i| value(i, 0.7)).collect();
+    let row: Vec<Complex64> = (0..5).map(|i| value(i, 1.3)).collect();
+    let matrix = Tensor::<R>::from_slice(&matrix, &[3, 5], device).unwrap();
+    let row = Tensor::<R>::from_slice(&row, &[1, 5], device).unwrap();
+    let column = matrix.narrow(1, 1, 2).unwrap();
+    [
+        client.add(&matrix, &row),
+        client.sub(&matrix, &row),
+        client.mul(&matrix, &row),
+        client.div(&matrix, &row),
+        client.sub(&matrix, &matrix),
+        client.cat(&[&matrix, &row], 0),
+        client.cat(&[&matrix, &column], 1),
+        client.stack(&[&matrix, &matrix], 2),
+    ]
+    .into_iter()
+    .map(|result| result.unwrap().to_vec())
+    .collect()
+}
+
+#[test]
+fn test_complex64_broadcast_and_cat_parity() {
+    let cpu_device = CpuDevice::new();
+    let cpu_client = CpuRuntime::default_client(&cpu_device);
+    let expected = complex_arithmetic_and_joins::<CpuRuntime, _>(&cpu_client, &cpu_device);
+    assert_eq!(expected[5].len(), 20);
+
+    #[cfg(feature = "cuda")]
+    with_cuda_backend(|client, device| {
+        let actual =
+            complex_arithmetic_and_joins::<numr::runtime::cuda::CudaRuntime, _>(&client, &device);
+        for (i, (want, got)) in expected.iter().zip(&actual).enumerate() {
+            assert_complex_close(want, got, 1e-5, &format!("complex_case_{i}_cuda"));
+        }
+    });
+
+    #[cfg(feature = "wgpu")]
+    with_wgpu_backend(|client, device| {
+        let actual =
+            complex_arithmetic_and_joins::<numr::runtime::wgpu::WgpuRuntime, _>(&client, &device);
+        for (i, (want, got)) in expected.iter().zip(&actual).enumerate() {
+            assert_complex_close(want, got, 1e-5, &format!("complex_case_{i}_wgpu"));
         }
     });
 }

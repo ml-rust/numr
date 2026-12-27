@@ -23,13 +23,14 @@ impl ShapeOps<WgpuRuntime> for WgpuClient {
     fn cat(&self, tensors: &[&Tensor<WgpuRuntime>], dim: isize) -> Result<Tensor<WgpuRuntime>> {
         let cat_params = validate_cat(tensors, dim)?;
 
-        // Check dtype is supported by WebGPU (F32, I32, U32 are natively supported)
-        if !matches!(cat_params.dtype, DType::F32 | DType::I32 | DType::U32) {
-            return Err(Error::UnsupportedDType {
-                dtype: cat_params.dtype,
-                op: "cat",
-            });
-        }
+        // WebGPU stores F32, I32 and U32 as one word. A complex number is two, which
+        // are joined as an innermost dimension of their own.
+        let (word, words) = match cat_params.dtype {
+            DType::F32 | DType::I32 | DType::U32 => (cat_params.dtype, 1),
+            DType::Complex64 => (DType::U32, 2),
+            dtype => return Err(Error::UnsupportedDType { dtype, op: "cat" }),
+        };
+        let inner_size = cat_params.inner_size * words;
 
         // Allocate output
         let out = alloc_output(self, &cat_params.out_shape, cat_params.dtype)?;
@@ -40,7 +41,7 @@ impl ShapeOps<WgpuRuntime> for WgpuClient {
             return Ok(out);
         }
         // The output count bounds every size and offset cast to u32 below.
-        element_count_u32(out.numel(), "cat")?;
+        element_count_u32(out.numel() * words, "cat")?;
 
         let out_buf = get_tensor_buffer(&out)?;
 
@@ -49,7 +50,7 @@ impl ShapeOps<WgpuRuntime> for WgpuClient {
         for &tensor in tensors {
             let tensor_contig = tensor.contiguous()?;
             let src_cat_size = tensor.shape()[cat_params.dim_idx];
-            let total_elements = cat_params.outer_size * src_cat_size * cat_params.inner_size;
+            let total_elements = cat_params.outer_size * src_cat_size * inner_size;
 
             // An empty operand contributes nothing, and has no buffer to bind.
             if total_elements == 0 {
@@ -63,7 +64,7 @@ impl ShapeOps<WgpuRuntime> for WgpuClient {
                 src_cat_size: src_cat_size as u32,
                 dst_cat_size: cat_params.cat_dim_total as u32,
                 cat_offset: cat_offset as u32,
-                inner_size: cat_params.inner_size as u32,
+                inner_size: inner_size as u32,
                 total_elements: total_elements as u32,
             };
             let params_buf = create_params_buffer(self, &shader_params);
@@ -75,7 +76,7 @@ impl ShapeOps<WgpuRuntime> for WgpuClient {
                 &out_buf,
                 &params_buf,
                 total_elements,
-                cat_params.dtype,
+                word,
             )?;
 
             cat_offset += src_cat_size;

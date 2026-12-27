@@ -1,6 +1,7 @@
 //! Element-wise WGSL kernel launchers
 //!
-//! Binary and broadcast-binary ops support F32, I32, U32.
+//! Binary and broadcast-binary ops support F32, I32, U32, and Complex64 for
+//! add/sub/mul/div.
 //! Unary ops: most are F32 only; neg/abs/sign and the five rounding ops
 //! (identity on an integer) support I32 and U32.
 //! Scalar ops: F32, I32, U32.
@@ -48,6 +49,14 @@ const BINARY_BROADCAST_U32_SHADER: &str = concat!(
     include_str!("idiv_u32.wgsl"),
     include_str!("binary_broadcast_u32.wgsl")
 );
+const BINARY_COMPLEX64_SHADER: &str = concat!(
+    include_str!("complex_arithmetic.wgsl"),
+    include_str!("binary_complex64.wgsl")
+);
+const BINARY_BROADCAST_COMPLEX64_SHADER: &str = concat!(
+    include_str!("complex_arithmetic.wgsl"),
+    include_str!("binary_broadcast_complex64.wgsl")
+);
 const UNARY_SHADER: &str = include_str!("unary.wgsl");
 const UNARY_I32_SHADER: &str = include_str!("unary_i32.wgsl");
 const UNARY_U32_SHADER: &str = include_str!("unary_u32.wgsl");
@@ -72,6 +81,11 @@ const COMPARE_U32_SHADER: &str = include_str!("compare_u32.wgsl");
 // Binary Operations
 // ============================================================================
 
+/// Whether a binary operation has a Complex64 kernel, as on CUDA.
+fn is_complex_op(op: &str) -> bool {
+    matches!(op, "add" | "sub" | "mul" | "div")
+}
+
 /// Launch a binary element-wise operation: `out[i] = a[i] op b[i]`. F32, I32, U32.
 pub fn launch_binary_op(
     cache: &PipelineCache,
@@ -94,6 +108,9 @@ pub fn launch_binary_op(
         DType::F32 => ("binary_f32", BINARY_F32_SHADER, "f32"),
         DType::I32 => ("binary_i32", BINARY_I32_SHADER, "i32"),
         DType::U32 => ("binary_u32", BINARY_U32_SHADER, "u32"),
+        DType::Complex64 if is_complex_op(op) => {
+            ("binary_complex64", BINARY_COMPLEX64_SHADER, "complex64")
+        }
         _ => return Err(Error::UnsupportedDType { dtype, op }),
     };
 
@@ -129,7 +146,7 @@ pub fn launch_binary_op(
     Ok(())
 }
 
-/// Launch a broadcast binary operation. F32, I32, U32.
+/// Launch a broadcast binary operation. F32, I32, U32, and Complex64 arithmetic.
 /// Also serves broadcast compare: its mask dtype equals the input dtype, so the
 /// buffer shape and bind-group layout are identical.
 #[allow(clippy::too_many_arguments)]
@@ -157,6 +174,11 @@ pub fn launch_broadcast_binary_op(
         DType::F32 => ("binary_broadcast_f32", BINARY_BROADCAST_F32_SHADER, "f32"),
         DType::I32 => ("binary_broadcast_i32", BINARY_BROADCAST_I32_SHADER, "i32"),
         DType::U32 => ("binary_broadcast_u32", BINARY_BROADCAST_U32_SHADER, "u32"),
+        DType::Complex64 if is_complex_op(op) => (
+            "binary_broadcast_complex64",
+            BINARY_BROADCAST_COMPLEX64_SHADER,
+            "complex64",
+        ),
         _ => return Err(Error::UnsupportedDType { dtype, op }),
     };
 
