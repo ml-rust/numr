@@ -6,8 +6,8 @@ use crate::backend_parity::helpers::with_cuda_backend;
 use crate::backend_parity::helpers::with_wgpu_backend;
 use numr::algorithm::fft::{FftAlgorithms, FftDirection, FftNormalization};
 use numr::dtype::Complex64;
-use numr::runtime::RuntimeClient;
 use numr::runtime::cpu::{CpuClient, CpuDevice, CpuRuntime, ParallelismConfig};
+use numr::runtime::{Runtime, RuntimeClient};
 use numr::tensor::Tensor;
 
 fn get_cpu_client() -> CpuClient {
@@ -581,5 +581,63 @@ fn test_batched_arbitrary_size_parity() {
         assert_eq!(freq.shape(), &[batch, n / 2 + 1]);
         let data: Vec<Complex64> = freq.to_vec();
         assert_complex_close(&cpu_freq_data, &data, 1e-3, "batched rfft wgpu");
+    });
+}
+
+/// Forward and inverse transforms of every length that takes its own path: one
+/// workgroup, an odd and an even number of passes, and a chirp.
+fn fft_round_trips<R, C>(client: &C, device: &R::Device) -> Vec<(usize, Vec<Complex64>)>
+where
+    R: Runtime<DType = numr::dtype::DType>,
+    C: FftAlgorithms<R>,
+{
+    let mut results = Vec::new();
+    for n in [128, 256, 512, 1024, 2048, 4096, 8192, 600, 1500] {
+        let x: Vec<Complex64> = (0..2 * n)
+            .map(|i| Complex64::new((i as f32 * 0.37).sin(), (i as f32 * 0.11).cos()))
+            .collect();
+        let x = Tensor::<R>::from_slice(&x, &[2, n], device).unwrap();
+        for norm in [FftNormalization::Backward, FftNormalization::Ortho] {
+            for direction in [FftDirection::Forward, FftDirection::Inverse] {
+                let y = client.fft(&x, direction, norm).unwrap();
+                results.push((n, y.contiguous().unwrap().to_vec()));
+            }
+        }
+    }
+    results
+}
+
+#[test]
+fn test_fft_scaling_of_every_length_parity() {
+    let device = CpuDevice::new();
+    let client = CpuRuntime::default_client(&device);
+    let expected = fft_round_trips::<CpuRuntime, _>(&client, &device);
+    let compare = |actual: Vec<(usize, Vec<Complex64>)>, backend: &str| {
+        for (case, ((n, want), (_, got))) in expected.iter().zip(&actual).enumerate() {
+            let peak = want
+                .iter()
+                .fold(0.0_f32, |peak, v| peak.max(v.re.hypot(v.im)));
+            for (w, g) in want.iter().zip(got) {
+                let error = (w.re - g.re).hypot(w.im - g.im);
+                assert!(
+                    error <= 1e-4 * peak,
+                    "{backend}, length {n}, case {case}: {w} and {g}"
+                );
+            }
+        }
+    };
+    #[cfg(feature = "cuda")]
+    with_cuda_backend(|client, device| {
+        compare(
+            fft_round_trips::<numr::runtime::cuda::CudaRuntime, _>(&client, &device),
+            "cuda",
+        )
+    });
+    #[cfg(feature = "wgpu")]
+    with_wgpu_backend(|client, device| {
+        compare(
+            fft_round_trips::<numr::runtime::wgpu::WgpuRuntime, _>(&client, &device),
+            "wgpu",
+        )
     });
 }

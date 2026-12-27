@@ -22,6 +22,7 @@ version. Every later entry is a delta against the one below it.
 
 - Convolution with a bias in BF16 rounds once on CUDA devices without BF16 tensor cores, where it rounded before adding the bias.
 - Fused convolution with a residual in F16 or BF16 rounds once on hardware without a native kernel, where it lost accuracy when the residual cancelled the output.
+- Inverse and orthonormal Fourier transforms of length 512, 2048, 8192 and other odd powers of two above 256 are now scaled on WebGPU.
 - Collective operations over NCCL now accept 64-bit unsigned integers.
 - Reduce-scatter across several machines copies its result on the GPU, where it read GPU addresses as host memory.
 

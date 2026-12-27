@@ -193,11 +193,23 @@ impl FftAlgorithms<WgpuRuntime> for WgpuClient {
                 let temp_ptr = temp_guard.ptr();
                 let temp_buffer = get_buffer_or_err!(temp_ptr, "FFT temp");
 
-                // Copy input to temp buffer initially
-                WgpuRuntime::copy_within_device(input_contig.ptr(), temp_ptr, output_size, device)?;
+                // Scaling reads the temp buffer and writes the output, so the last stage
+                // ends in temp when there is a scale, and in the output otherwise.
+                let scaled = scale != 1.0;
+                let mut use_temp_as_input = scaled == log_n.is_multiple_of(2);
+                let first_ptr = if use_temp_as_input {
+                    temp_ptr
+                } else {
+                    output_ptr
+                };
+                WgpuRuntime::copy_within_device(
+                    input_contig.ptr(),
+                    first_ptr,
+                    output_size,
+                    device,
+                )?;
 
                 // Run stages
-                let mut use_temp_as_input = true;
                 for stage in 0..log_n {
                     // Update params with current stage
                     let stage_params: [u32; 8] = [
@@ -231,8 +243,7 @@ impl FftAlgorithms<WgpuRuntime> for WgpuClient {
                     use_temp_as_input = !use_temp_as_input;
                 }
 
-                // Apply scaling if needed
-                if scale != 1.0 {
+                if scaled {
                     let scale_params: [u32; 8] = [
                         total_elements as u32,
                         0,
@@ -245,26 +256,14 @@ impl FftAlgorithms<WgpuRuntime> for WgpuClient {
                     ];
                     self.write_buffer(&params_buffer, &scale_params);
 
-                    let final_src = if use_temp_as_input {
-                        &temp_buffer
-                    } else {
-                        &output_buffer
-                    };
-
-                    // If final result is in temp, copy with scale to output
-                    if use_temp_as_input {
-                        kernels::launch_scale_complex(
-                            self.pipeline_cache(),
-                            &self.queue,
-                            final_src,
-                            &output_buffer,
-                            &params_buffer,
-                            total_elements,
-                        )?;
-                    }
-                } else if use_temp_as_input {
-                    // Result is in temp, copy to output
-                    WgpuRuntime::copy_within_device(temp_ptr, output_ptr, output_size, device)?;
+                    kernels::launch_scale_complex(
+                        self.pipeline_cache(),
+                        &self.queue,
+                        &temp_buffer,
+                        &output_buffer,
+                        &params_buffer,
+                        total_elements,
+                    )?;
                 }
             }
         } else {
