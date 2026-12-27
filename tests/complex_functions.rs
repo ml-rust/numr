@@ -218,3 +218,85 @@ fn precise_reductions_over_all_dimensions() {
         assert_eq!(sum.shape(), [1, 1]);
     }
 }
+
+/// Operations defined only on ordered real numbers refuse complex tensors
+/// instead of silently discarding phase through magnitude-only conversions.
+#[test]
+fn real_only_ops_refuse_complex_dtypes() {
+    use numr::error::Error;
+    use numr::ops::{ActivationOps, BinaryOps, IndexingOps, ScatterReduceOp, UnaryOps, UtilityOps};
+
+    let device = CpuDevice::new();
+    let client = CpuRuntime::default_client(&device);
+    let idx = Tensor::<CpuRuntime>::from_slice(&[0_i64, 1, 0, 1], &[2, 2], &device).unwrap();
+
+    macro_rules! check_dtype {
+        ($t:ty, $dtype:expr, $make:expr) => {{
+            let a = Tensor::<CpuRuntime>::from_slice(
+                &[
+                    $make(1.0, 2.0),
+                    $make(3.0, -1.0),
+                    $make(-2.0, 0.5),
+                    $make(0.25, 1.5),
+                ],
+                &[2, 2],
+                &device,
+            )
+            .unwrap();
+            let b = Tensor::<CpuRuntime>::from_slice(
+                &[
+                    $make(0.5, -0.5),
+                    $make(-1.0, 2.0),
+                    $make(1.5, 1.0),
+                    $make(2.0, -1.5),
+                ],
+                &[2, 2],
+                &device,
+            )
+            .unwrap();
+            let checks: Vec<(&str, numr::error::Result<Tensor<CpuRuntime>>)> = vec![
+                ("relu", client.relu(&a)),
+                ("sigmoid", client.sigmoid(&a)),
+                ("silu", client.silu(&a)),
+                ("gelu", client.gelu(&a)),
+                ("leaky_relu", client.leaky_relu(&a, 0.1)),
+                ("elu", client.elu(&a, 1.0)),
+                ("silu_mul", client.silu_mul(&a, &b)),
+                ("gelu_mul", client.gelu_mul(&a, &b)),
+                ("relu_mul", client.relu_mul(&a, &b)),
+                ("sigmoid_mul", client.sigmoid_mul(&a, &b)),
+                ("clamp", client.clamp(&a, -1.0, 1.0)),
+                ("atan2", client.atan2(&a, &b)),
+                ("softmax", client.softmax(&a, -1)),
+                ("softmax_bwd", client.softmax_bwd(&a, &b, -1)),
+                ("floor", client.floor(&a)),
+                ("ceil", client.ceil(&a)),
+                ("round", client.round(&a)),
+                ("round_ties_even", client.round_ties_even(&a)),
+                ("trunc", client.trunc(&a)),
+                (
+                    "scatter_reduce_max",
+                    client.scatter_reduce(&a, 0, &idx, &b, ScatterReduceOp::Max, false),
+                ),
+                (
+                    "scatter_reduce_min",
+                    client.scatter_reduce(&a, 0, &idx, &b, ScatterReduceOp::Min, false),
+                ),
+            ];
+            for (name, res) in checks {
+                match res {
+                    Err(Error::UnsupportedDType { dtype, .. }) => {
+                        assert_eq!(dtype, $dtype, "{name}")
+                    }
+                    other => panic!(
+                        "{name} on {:?} expected UnsupportedDType, got {other:?}",
+                        $dtype
+                    ),
+                }
+            }
+        }};
+    }
+
+    check_dtype!(Complex64, numr::dtype::DType::Complex64, Complex64::new);
+    check_dtype!(Complex128, numr::dtype::DType::Complex128, Complex128::new);
+}

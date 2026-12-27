@@ -117,6 +117,20 @@ __global__ void logical_xor_u8(const unsigned char* a, const unsigned char* b, u
         if (idx < n) {                                                          \
             out[idx] = complex##W##_##OP(a[idx], b[idx]);                       \
         }                                                                       \
+    }                                                                           \
+    __global__ void OP##_broadcast_##S(BROADCAST_PTR_ARGS(T)) {                 \
+        broadcast_kernel_impl<T>(BROADCAST_PTR_CALL, complex##W##_##OP);        \
+    }                                                                           \
+    __global__ void OP##_broadcast_##S##_inline(                                \
+        const T* a, const T* b, T* out, BROADCAST_INLINE_ARGS) {                \
+        broadcast_kernel_impl_inline<T>(a, b, out, BROADCAST_INLINE_CALL,       \
+                                        complex##W##_##OP);                     \
+    }                                                                           \
+    __global__ void OP##_broadcast_fast_trailing_##S(                           \
+        const T* __restrict__ a, const T* __restrict__ b,                       \
+        T* __restrict__ out, BROADCAST_FAST_TRAILING_ARGS) {                    \
+        broadcast_fast_trailing_impl<T>(a, b, out, BROADCAST_FAST_TRAILING_CALL,\
+                                        complex##W##_##OP);                     \
     }
 
 #define NUMR_COMPLEX_ROW(T, S, W)                                               \

@@ -661,6 +661,12 @@ pub fn scatter_reduce_impl(
     include_self: bool,
 ) -> Result<Tensor<CpuRuntime>> {
     let dtype = dst.dtype();
+    if dtype.is_complex() && matches!(op, ScatterReduceOp::Max | ScatterReduceOp::Min) {
+        return Err(Error::UnsupportedDType {
+            dtype,
+            op: "scatter_reduce",
+        });
+    }
     let shape = dst.shape();
     let ndim = shape.len();
 

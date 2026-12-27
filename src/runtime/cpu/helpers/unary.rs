@@ -15,6 +15,18 @@ pub fn unary_op_impl(
     op_name: &'static str,
 ) -> Result<Tensor<CpuRuntime>> {
     let dtype = a.dtype();
+    if dtype.is_complex()
+        && matches!(
+            op,
+            UnaryOp::Floor
+                | UnaryOp::Ceil
+                | UnaryOp::Round
+                | UnaryOp::RoundTiesEven
+                | UnaryOp::Trunc
+        )
+    {
+        return Err(crate::error::Error::UnsupportedDType { dtype, op: op_name });
+    }
     let a_contig = ensure_contiguous(a)?;
     let out = Tensor::<CpuRuntime>::empty(a.shape(), dtype, &client.device)?;
 

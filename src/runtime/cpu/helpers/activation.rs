@@ -33,6 +33,9 @@ pub fn activation_op_impl(
     op_name: &'static str,
 ) -> Result<Tensor<CpuRuntime>> {
     let dtype = a.dtype();
+    if dtype.is_complex() {
+        return Err(crate::error::Error::UnsupportedDType { dtype, op: op_name });
+    }
     let a_contig = ensure_contiguous(a)?;
     let out = Tensor::<CpuRuntime>::empty(a.shape(), dtype, &client.device)?;
 
@@ -101,6 +104,9 @@ pub fn fused_activation_mul_impl(
             rhs: b.dtype(),
         });
     }
+    if dtype.is_complex() {
+        return Err(crate::error::Error::UnsupportedDType { dtype, op: op_name });
+    }
     if a.shape() != b.shape() {
         return Err(crate::error::Error::ShapeMismatch {
             expected: a.shape().to_vec(),
@@ -157,6 +163,9 @@ pub fn parametric_activation_impl(
     op_name: &'static str,
 ) -> Result<Tensor<CpuRuntime>> {
     let dtype = a.dtype();
+    if dtype.is_complex() {
+        return Err(crate::error::Error::UnsupportedDType { dtype, op: op_name });
+    }
     let a_contig = ensure_contiguous(a)?;
     let out = Tensor::<CpuRuntime>::empty(a.shape(), dtype, &client.device)?;
 

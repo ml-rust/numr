@@ -22,6 +22,9 @@ impl UtilityOps<CpuRuntime> for CpuClient {
         max_val: f64,
     ) -> Result<Tensor<CpuRuntime>> {
         let dtype = a.dtype();
+        if dtype.is_complex() {
+            return Err(Error::UnsupportedDType { dtype, op: "clamp" });
+        }
         let a_contig = ensure_contiguous(a)?;
         let out = Tensor::<CpuRuntime>::empty(a.shape(), dtype, &self.device)?;
 

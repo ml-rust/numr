@@ -52,6 +52,18 @@ impl BinaryOps<CpuRuntime> for CpuClient {
     }
 
     fn atan2(&self, y: &Tensor<CpuRuntime>, x: &Tensor<CpuRuntime>) -> Result<Tensor<CpuRuntime>> {
+        if y.dtype().is_complex() {
+            return Err(crate::error::Error::UnsupportedDType {
+                dtype: y.dtype(),
+                op: "atan2",
+            });
+        }
+        if x.dtype().is_complex() {
+            return Err(crate::error::Error::UnsupportedDType {
+                dtype: x.dtype(),
+                op: "atan2",
+            });
+        }
         binary_op_impl(self, BinaryOp::Atan2, y, x, "atan2")
     }
 

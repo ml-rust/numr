@@ -206,6 +206,12 @@ impl ActivationOps<CpuRuntime> for CpuClient {
 
     fn softmax(&self, a: &Tensor<CpuRuntime>, dim: isize) -> Result<Tensor<CpuRuntime>> {
         let dtype = a.dtype();
+        if dtype.is_complex() {
+            return Err(Error::UnsupportedDType {
+                dtype,
+                op: "softmax",
+            });
+        }
         let ndim = a.ndim();
 
         // Normalize dimension
@@ -272,6 +278,12 @@ impl ActivationOps<CpuRuntime> for CpuClient {
         dim: isize,
     ) -> Result<Tensor<CpuRuntime>> {
         let dtype = grad.dtype();
+        if dtype.is_complex() {
+            return Err(Error::UnsupportedDType {
+                dtype,
+                op: "softmax_bwd",
+            });
+        }
         let ndim = grad.ndim();
         let dim_idx =
             normalize_softmax_dim(ndim, dim).ok_or(Error::InvalidDimension { dim, ndim })?;

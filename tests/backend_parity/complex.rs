@@ -499,3 +499,98 @@ fn test_complex64_broadcast_and_cat_parity() {
         }
     });
 }
+
+fn complex_broadcast_variants<T, R, C>(
+    client: &C,
+    device: &R::Device,
+    make: fn(f64, f64) -> T,
+) -> Vec<Vec<T>>
+where
+    T: numr::dtype::Element + Copy,
+    R: numr::runtime::Runtime<DType = numr::dtype::DType>,
+    C: BinaryOps<R> + numr::runtime::RuntimeClient<R>,
+{
+    let matrix_data: Vec<T> = (0..24)
+        .map(|i| make((i as f64) * 0.25 + 1.0, ((i % 7) as f64) * 0.2 - 0.6))
+        .collect();
+    // Trailing broadcast ([4, 6] op [6]) takes the fast trailing kernel.
+    let trailing_data: Vec<T> = (0..6)
+        .map(|i| make((i as f64) * 0.3 + 0.5, ((i % 3) as f64) * 0.25 - 0.25))
+        .collect();
+    // Non-trailing broadcast ([4, 6] op [4, 1]) takes the inline broadcast kernel.
+    let col_data: Vec<T> = (0..4)
+        .map(|i| make((i as f64) * 0.4 + 0.75, ((i % 2) as f64) * 0.3 - 0.15))
+        .collect();
+
+    let matrix = Tensor::<R>::from_slice(&matrix_data, &[4, 6], device).unwrap();
+    let trailing = Tensor::<R>::from_slice(&trailing_data, &[6], device).unwrap();
+    let col = Tensor::<R>::from_slice(&col_data, &[4, 1], device).unwrap();
+
+    [
+        client.add(&matrix, &trailing),
+        client.sub(&matrix, &trailing),
+        client.mul(&matrix, &trailing),
+        client.div(&matrix, &trailing),
+        client.add(&matrix, &col),
+        client.sub(&matrix, &col),
+        client.mul(&matrix, &col),
+        client.div(&matrix, &col),
+    ]
+    .into_iter()
+    .map(|r| r.unwrap().to_vec())
+    .collect()
+}
+
+#[test]
+fn test_complex64_and_complex128_broadcast_parity() {
+    let cpu_device = CpuDevice::new();
+    let cpu_client = CpuRuntime::default_client(&cpu_device);
+    let make64 = |re: f64, im: f64| Complex64::new(re as f32, im as f32);
+    let make128 = |re: f64, im: f64| numr::dtype::Complex128::new(re, im);
+
+    let expected64 =
+        complex_broadcast_variants::<Complex64, CpuRuntime, _>(&cpu_client, &cpu_device, make64);
+    let expected128 = complex_broadcast_variants::<numr::dtype::Complex128, CpuRuntime, _>(
+        &cpu_client,
+        &cpu_device,
+        make128,
+    );
+
+    #[cfg(feature = "cuda")]
+    with_cuda_backend(|client, device| {
+        let actual64 = complex_broadcast_variants::<Complex64, numr::runtime::cuda::CudaRuntime, _>(
+            &client, &device, make64,
+        );
+        for (i, (want, got)) in expected64.iter().zip(&actual64).enumerate() {
+            assert_complex_close(want, got, 1e-5, &format!("c64_broadcast_{i}_cuda"));
+        }
+        let actual128 = complex_broadcast_variants::<
+            numr::dtype::Complex128,
+            numr::runtime::cuda::CudaRuntime,
+            _,
+        >(&client, &device, make128);
+        for (i, (want, got)) in expected128.iter().zip(&actual128).enumerate() {
+            assert_eq!(want.len(), got.len(), "c128_broadcast_{i}_cuda len");
+            for (j, (w, g)) in want.iter().zip(got).enumerate() {
+                assert!(
+                    (w.re - g.re).abs() < 1e-12 && (w.im - g.im).abs() < 1e-12,
+                    "c128_broadcast_{i}_cuda[{j}]: got ({}, {}), want ({}, {})",
+                    g.re,
+                    g.im,
+                    w.re,
+                    w.im
+                );
+            }
+        }
+    });
+
+    #[cfg(feature = "wgpu")]
+    with_wgpu_backend(|client, device| {
+        let actual64 = complex_broadcast_variants::<Complex64, numr::runtime::wgpu::WgpuRuntime, _>(
+            &client, &device, make64,
+        );
+        for (i, (want, got)) in expected64.iter().zip(&actual64).enumerate() {
+            assert_complex_close(want, got, 1e-5, &format!("c64_broadcast_{i}_wgpu"));
+        }
+    });
+}
