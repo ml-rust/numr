@@ -66,19 +66,19 @@ pub(crate) fn create_r_tensor<R: Runtime<DType = DType>>(
     }
 }
 
-/// Create a vector tensor from f64 data
-pub(crate) fn create_vector_tensor<R: Runtime<DType = DType>>(
+/// Create a tensor from f64 data
+pub(crate) fn create_tensor<R: Runtime<DType = DType>>(
     data: &[f64],
+    shape: &[usize],
     dtype: DType,
     device: &R::Device,
 ) -> Result<Tensor<R>> {
-    let n = data.len();
     match dtype {
         DType::F32 => {
             let data_f32: Vec<f32> = data.iter().map(|&x| x as f32).collect();
-            Tensor::<R>::from_slice(&data_f32, &[n], device)
+            Tensor::<R>::from_slice(&data_f32, shape, device)
         }
-        DType::F64 => Tensor::<R>::from_slice(data, &[n], device),
+        DType::F64 => Tensor::<R>::from_slice(data, shape, device),
         _ => Err(Error::UnsupportedDType {
             dtype,
             op: "sparse_qr",
@@ -142,14 +142,13 @@ pub(crate) fn build_r_csc(
 
 /// Detect numerical rank from R diagonal entries.
 ///
-/// Returns the index of the first diagonal entry whose absolute value is
-/// below `rank_tolerance`, or `min_mn` if all entries are above tolerance.
+/// Returns the index of the first diagonal entry no larger than `rank_tolerance`
+/// times the largest one, or `min_mn` if there is none.
 #[cfg(any(feature = "cuda", feature = "wgpu"))]
 pub(crate) fn detect_rank(diag: &[f64], min_mn: usize, rank_tolerance: f64) -> usize {
-    for k in 0..min_mn {
-        if diag[k].abs() < rank_tolerance {
-            return k;
-        }
-    }
-    min_mn
+    let largest = diag[..min_mn].iter().fold(0.0f64, |a, d| a.max(d.abs()));
+    diag[..min_mn]
+        .iter()
+        .position(|d| *d == 0.0 || d.abs() <= rank_tolerance * largest)
+        .unwrap_or(min_mn)
 }

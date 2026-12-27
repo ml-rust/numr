@@ -95,3 +95,27 @@ impl<R: Runtime, T: Element> Deref for HostSlice<'_, R, T> {
         }
     }
 }
+
+/// Column indices and values of a CSR matrix with every row in column order,
+/// which the factorizations rely on and the format does not promise
+fn sorted_rows(row_ptrs: &[i64], col_indices: &[i64], values: Vec<f64>) -> (Vec<i64>, Vec<f64>) {
+    let mut columns = col_indices.to_vec();
+    let mut values = values;
+    for row in row_ptrs.windows(2) {
+        let span = row[0] as usize..row[1] as usize;
+        if columns[span.clone()].is_sorted() {
+            continue;
+        }
+        let mut entries: Vec<(i64, f64)> = columns[span.clone()]
+            .iter()
+            .copied()
+            .zip(values[span.clone()].iter().copied())
+            .collect();
+        entries.sort_by_key(|&(column, _)| column);
+        for (slot, (column, value)) in span.zip(entries) {
+            columns[slot] = column;
+            values[slot] = value;
+        }
+    }
+    (columns, values)
+}

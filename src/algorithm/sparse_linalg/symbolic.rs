@@ -14,7 +14,7 @@
 //! This is done once per matrix structure and reused for multiple numeric
 //! factorizations (e.g., Newton iterations where structure stays constant).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use super::types::{IlukSymbolic, SymbolicIlu0};
 use crate::algorithm::sparse_linalg::IluFillLevel;
@@ -84,7 +84,10 @@ pub fn ilu0_symbolic_impl(n: usize, row_ptrs: &[i64], col_indices: &[i64]) -> Re
         let end_i = row_ptrs[i + 1] as usize;
 
         // For each k < i where A[i,k] exists (will become L[i,k])
-        for idx_ik in start_i..end_i {
+        // Rows need not be in column order, but the eliminations must be
+        let mut slots: Vec<usize> = (start_i..end_i).collect();
+        slots.sort_by_key(|&slot| col_indices[slot]);
+        for idx_ik in slots {
             let k = col_indices[idx_ik] as usize;
             if k >= i {
                 break;
@@ -172,31 +175,30 @@ pub fn iluk_symbolic_impl(
     //       level[i,j] = min(level[i,j], new_level)
     for i in 0..n {
         // Get columns k < i that exist in row i
-        let cols_below_diag: Vec<usize> = level_of_fill[i]
+        // in increasing order, since eliminating one column fills later ones
+        let mut waiting: BTreeSet<usize> = level_of_fill[i]
             .keys()
             .filter(|&&k| k < i)
             .copied()
             .collect();
 
-        for k in cols_below_diag {
+        while let Some(k) = waiting.pop_first() {
             let level_ik = level_of_fill[i][&k];
 
-            // Get ALL columns j that exist in row k (for level-of-fill computation)
-            // Note: This differs from numeric IKJ which only considers j > k
-            let cols_in_row_k: Vec<(usize, usize)> =
-                level_of_fill[k].iter().map(|(&j, &lev)| (j, lev)).collect();
+            // Row k of U: only the columns after k take part in the elimination
+            let cols_in_row_k: Vec<(usize, usize)> = level_of_fill[k]
+                .iter()
+                .filter(|&(&j, _)| j > k)
+                .map(|(&j, &lev)| (j, lev))
+                .collect();
 
             for (j, level_kj) in cols_in_row_k {
-                // Skip j == k (diagonal) and j < k when computing L part updates
-                // For level-of-fill, we need j != k (diagonal doesn't get fill)
-                if j == k {
-                    continue;
-                }
                 let new_level = level_ik + level_kj + 1;
                 if new_level <= max_level {
                     let entry = level_of_fill[i].entry(j).or_insert(new_level);
-                    if new_level < *entry {
-                        *entry = new_level;
+                    *entry = new_level.min(*entry);
+                    if j < i {
+                        waiting.insert(j);
                     }
                 }
             }
@@ -272,13 +274,15 @@ mod tests {
     #[test]
     fn test_iluk_symbolic_level1_fill() {
         // Level 1 should add fill-in
-        let row_ptrs = vec![0i64, 2, 5, 7];
-        let col_indices = vec![0i64, 1, 0, 1, 2, 1, 2];
+        let row_ptrs = vec![0i64, 2, 4, 6];
+        let col_indices = vec![0i64, 2, 0, 1, 1, 2];
 
         let symbolic = iluk_symbolic_impl(3, &row_ptrs, &col_indices, IluFillLevel::One).unwrap();
 
-        // With level 1 fill, row 2 should have entry (2,0) since:
-        // level[2,1] = 0, level[1,0] = 0 → level[2,0] = 0+0+1 = 1
-        assert!(symbolic.level_of_fill[2].contains_key(&0));
+        // Eliminating (1,0) with row 0 fills (1,2):
+        // level[1,0] = 0, level[0,2] = 0 → level[1,2] = 0+0+1 = 1
+        assert_eq!(symbolic.level_of_fill[1].get(&2), Some(&1));
+        // Nothing fills the lower left corner, which only (2,1) and (1,0) reach
+        assert!(!symbolic.level_of_fill[2].contains_key(&0));
     }
 }

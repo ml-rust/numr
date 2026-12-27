@@ -2,9 +2,9 @@
 //
 // Primitive operations for Gilbert-Peierls sparse LU factorization:
 // - scatter: Copy sparse column into dense work vector
-// - sparse_axpy: work[indices] -= scale * values
+// - sparse_axpy: work[indices] -= work[source] * values
 // - gather_clear: Extract values from work vector and clear
-// - divide_pivot: Divide work elements by pivot value
+// - shift_pivot, divide_pivot: Finish a column of L with the pivot in U
 // - clear: Zero out specific indices in work vector
 //
 // All kernels support offset+count for processing subsets of pre-allocated buffers.
@@ -64,21 +64,22 @@ fn sparse_scatter_f32(
 }
 
 // ============================================================================
-// Sparse AXPY Kernel - f32 (with offset support)
-// work[row_indices[offset + i]] -= scale * values[offset + i]
+// Sparse column update - f32
+// work[row_indices[offset + i]] -= work[source] * values[offset + i]
+// `source` is a row above every row it updates, so it is only read here.
 // ============================================================================
 
 struct AxpyParams {
-    scale: f32,
     offset: u32,
     count: u32,
+    source: u32,
     _pad: u32,
 }
 
-@group(0) @binding(0) var<uniform> axpy_params: AxpyParams;
-@group(0) @binding(1) var<storage, read> axpy_values_f32: array<f32>;
-@group(0) @binding(2) var<storage, read> axpy_row_indices: array<i32>;
-@group(0) @binding(3) var<storage, read_write> axpy_work_f32: array<f32>;
+@group(0) @binding(0) var<storage, read> axpy_values_f32: array<f32>;
+@group(0) @binding(1) var<storage, read> axpy_row_indices: array<i32>;
+@group(0) @binding(2) var<storage, read_write> axpy_work_f32: array<f32>;
+@group(0) @binding(3) var<uniform> axpy_params: AxpyParams;
 
 @compute @workgroup_size(256)
 fn sparse_axpy_offset_f32(
@@ -86,59 +87,32 @@ fn sparse_axpy_offset_f32(
     @builtin(num_workgroups) nwg: vec3<u32>,
 ) {
     // Linear thread index over the 2-D dispatch grid.
-    let gid = vec3<u32>(gid_grid.x + gid_grid.y * nwg.x * 256u, 0u, 0u);
-    let idx = gid.x;
+    let idx = gid_grid.x + gid_grid.y * nwg.x * 256u;
     if (idx >= axpy_params.count) {
         return;
     }
 
-    let global_idx = axpy_params.offset + idx;
-    let row = axpy_row_indices[global_idx];
-    // Note: This is NOT atomic - for single-column processing only
-    axpy_work_f32[row] = axpy_work_f32[row] - axpy_params.scale * axpy_values_f32[global_idx];
-}
-
-// Legacy AXPY without offset
-struct AxpyParamsLegacy {
-    scale: f32,
-    nnz: u32,
-}
-
-@group(0) @binding(0) var<uniform> axpy_params_legacy: AxpyParamsLegacy;
-@group(0) @binding(1) var<storage, read> axpy_values_legacy: array<f32>;
-@group(0) @binding(2) var<storage, read> axpy_indices_legacy: array<i32>;
-@group(0) @binding(3) var<storage, read_write> axpy_work_legacy: array<f32>;
-
-@compute @workgroup_size(256)
-fn sparse_axpy_f32(
-    @builtin(global_invocation_id) gid_grid: vec3<u32>,
-    @builtin(num_workgroups) nwg: vec3<u32>,
-) {
-    // Linear thread index over the 2-D dispatch grid.
-    let gid = vec3<u32>(gid_grid.x + gid_grid.y * nwg.x * 256u, 0u, 0u);
-    let idx = gid.x;
-    if (idx >= axpy_params_legacy.nnz) {
-        return;
-    }
-
-    let row = axpy_indices_legacy[idx];
-    axpy_work_legacy[row] = axpy_work_legacy[row] - axpy_params_legacy.scale * axpy_values_legacy[idx];
+    let slot = axpy_params.offset + idx;
+    let row = axpy_row_indices[slot];
+    axpy_work_f32[row] -= axpy_work_f32[axpy_params.source] * axpy_values_f32[slot];
 }
 
 // ============================================================================
-// Gather and Clear Kernel - f32 (with offset support)
+// Gather and Clear Kernel - f32
 // output[offset + i] = work[row_indices[offset + i]], then work[...] = 0
 // ============================================================================
 
 struct GatherParams {
     offset: u32,
     count: u32,
+    _pad1: u32,
+    _pad2: u32,
 }
 
-@group(0) @binding(0) var<uniform> gather_params: GatherParams;
+@group(0) @binding(0) var<storage, read> gather_row_indices: array<i32>;
 @group(0) @binding(1) var<storage, read_write> gather_work_f32: array<f32>;
-@group(0) @binding(2) var<storage, read> gather_row_indices: array<i32>;
-@group(0) @binding(3) var<storage, read_write> gather_output_f32: array<f32>;
+@group(0) @binding(2) var<storage, read_write> gather_output_f32: array<f32>;
+@group(0) @binding(3) var<uniform> gather_params: GatherParams;
 
 @compute @workgroup_size(256)
 fn sparse_gather_clear_offset_f32(
@@ -146,55 +120,56 @@ fn sparse_gather_clear_offset_f32(
     @builtin(num_workgroups) nwg: vec3<u32>,
 ) {
     // Linear thread index over the 2-D dispatch grid.
-    let gid = vec3<u32>(gid_grid.x + gid_grid.y * nwg.x * 256u, 0u, 0u);
-    let idx = gid.x;
+    let idx = gid_grid.x + gid_grid.y * nwg.x * 256u;
     if (idx >= gather_params.count) {
         return;
     }
 
-    let global_idx = gather_params.offset + idx;
-    let row = gather_row_indices[global_idx];
-    gather_output_f32[global_idx] = gather_work_f32[row];
+    let slot = gather_params.offset + idx;
+    let row = gather_row_indices[slot];
+    gather_output_f32[slot] = gather_work_f32[row];
     gather_work_f32[row] = 0.0;
 }
 
-// Legacy gather_clear without offset
-@group(0) @binding(0) var<storage, read_write> gather_work_legacy: array<f32>;
-@group(0) @binding(1) var<storage, read> gather_indices_legacy: array<i32>;
-@group(0) @binding(2) var<storage, read_write> gather_output_legacy: array<f32>;
-
-@compute @workgroup_size(256)
-fn sparse_gather_clear_f32(
-    @builtin(global_invocation_id) gid_grid: vec3<u32>,
-    @builtin(num_workgroups) nwg: vec3<u32>,
-) {
-    // Linear thread index over the 2-D dispatch grid.
-    let gid = vec3<u32>(gid_grid.x + gid_grid.y * nwg.x * 256u, 0u, 0u);
-    let idx = gid.x;
-    let nnz = arrayLength(&gather_indices_legacy);
-    if (idx >= nnz) {
-        return;
-    }
-
-    let row = gather_indices_legacy[idx];
-    gather_output_legacy[idx] = gather_work_legacy[row];
-    gather_work_legacy[row] = 0.0;
-}
-
 // ============================================================================
-// Divide by Pivot Kernel - f32 (with offset support)
-// output[offset + i] *= inv_pivot
+// Pivot replacement - f32
+// A pivot smaller than the threshold becomes the shift, keeping its sign
 // ============================================================================
 
-struct DivideParams {
-    inv_pivot: f32,
-    offset: u32,
-    count: u32,
+struct PivotShiftParams {
+    slot: u32,
+    threshold: f32,
+    shift: f32,
     _pad: u32,
 }
 
-@group(0) @binding(0) var<uniform> divide_params: DivideParams;
+@group(0) @binding(0) var<storage, read_write> pivot_shift_values: array<f32>;
+@group(0) @binding(1) var<uniform> pivot_shift_params: PivotShiftParams;
+
+@compute @workgroup_size(1)
+fn sparse_shift_pivot_f32() {
+    let pivot = pivot_shift_values[pivot_shift_params.slot];
+    if (abs(pivot) < pivot_shift_params.threshold) {
+        pivot_shift_values[pivot_shift_params.slot] =
+            select(pivot_shift_params.shift, -pivot_shift_params.shift, pivot < 0.0);
+    }
+}
+
+// ============================================================================
+// Divide by Pivot Kernel - f32
+// output[offset + i] /= pivots[slot]
+// ============================================================================
+
+struct DivideParams {
+    offset: u32,
+    count: u32,
+    slot: u32,
+    _pad: u32,
+}
+
+@group(0) @binding(0) var<storage, read> divide_pivots_f32: array<f32>;
 @group(0) @binding(1) var<storage, read_write> divide_output_f32: array<f32>;
+@group(0) @binding(2) var<uniform> divide_params: DivideParams;
 
 @compute @workgroup_size(256)
 fn sparse_divide_pivot_offset_f32(
@@ -202,40 +177,11 @@ fn sparse_divide_pivot_offset_f32(
     @builtin(num_workgroups) nwg: vec3<u32>,
 ) {
     // Linear thread index over the 2-D dispatch grid.
-    let gid = vec3<u32>(gid_grid.x + gid_grid.y * nwg.x * 256u, 0u, 0u);
-    let idx = gid.x;
+    let idx = gid_grid.x + gid_grid.y * nwg.x * 256u;
     if (idx >= divide_params.count) {
         return;
     }
-
-    let global_idx = divide_params.offset + idx;
-    divide_output_f32[global_idx] = divide_output_f32[global_idx] * divide_params.inv_pivot;
-}
-
-// Legacy divide_pivot without offset
-struct DivideParamsLegacy {
-    inv_pivot: f32,
-    nnz: u32,
-}
-
-@group(0) @binding(0) var<uniform> divide_params_legacy: DivideParamsLegacy;
-@group(0) @binding(1) var<storage, read_write> divide_work_legacy: array<f32>;
-@group(0) @binding(2) var<storage, read> divide_indices_legacy: array<i32>;
-
-@compute @workgroup_size(256)
-fn sparse_divide_pivot_f32(
-    @builtin(global_invocation_id) gid_grid: vec3<u32>,
-    @builtin(num_workgroups) nwg: vec3<u32>,
-) {
-    // Linear thread index over the 2-D dispatch grid.
-    let gid = vec3<u32>(gid_grid.x + gid_grid.y * nwg.x * 256u, 0u, 0u);
-    let idx = gid.x;
-    if (idx >= divide_params_legacy.nnz) {
-        return;
-    }
-
-    let row = divide_indices_legacy[idx];
-    divide_work_legacy[row] = divide_work_legacy[row] * divide_params_legacy.inv_pivot;
+    divide_output_f32[divide_params.offset + idx] /= divide_pivots_f32[divide_params.slot];
 }
 
 // ============================================================================
@@ -294,165 +240,64 @@ fn sparse_clear_f32(
 // CSC Triangular Solve Kernels (for LU solve with CSC factors)
 // ============================================================================
 
-// CSC Lower Triangular Solve - Forward Substitution
-// For each column j in the level:
-// x[j] = b[j] / L[j,j] (if not unit diagonal), then b[i] -= L[i,j] * x[j] for i > j
-struct TrsvCscLowerParams {
-    level_offset: u32,  // Offset into level_cols array
+// One level of a triangular solve with columns: x[j] = b[j] / T[j,j], then
+// b[i] -= T[i,j] * x[j] for the other rows i of column j. Columns of one level
+// never update each other, but they may update the same later row, so the
+// subtraction is a compare-and-swap loop.
+struct TrsvCscParams {
+    level_offset: u32,  // Offset into level_cols
     level_size: u32,    // Number of columns in this level
-    n: u32,
-    unit_diagonal: u32, // 1 = unit diagonal, 0 = use diagonal from matrix
-}
-
-@group(0) @binding(0) var<uniform> trsv_lower_params: TrsvCscLowerParams;
-@group(0) @binding(1) var<storage, read> trsv_lower_level_cols: array<i32>;
-@group(0) @binding(2) var<storage, read> trsv_lower_col_ptrs: array<i32>;
-@group(0) @binding(3) var<storage, read> trsv_lower_row_indices: array<i32>;
-@group(0) @binding(4) var<storage, read> trsv_lower_values: array<f32>;
-@group(0) @binding(5) var<storage, read> trsv_lower_diag_ptr: array<i32>;
-@group(0) @binding(6) var<storage, read_write> trsv_lower_b: array<f32>;
-
-@compute @workgroup_size(256)
-fn sparse_trsv_csc_lower_level_f32(
-    @builtin(global_invocation_id) gid_grid: vec3<u32>,
-    @builtin(num_workgroups) nwg: vec3<u32>,
-) {
-    // Linear thread index over the 2-D dispatch grid.
-    let gid = vec3<u32>(gid_grid.x + gid_grid.y * nwg.x * 256u, 0u, 0u);
-    let tid = gid.x;
-    if (tid >= trsv_lower_params.level_size) {
-        return;
-    }
-
-    let col_idx = trsv_lower_params.level_offset + tid;
-    let col = trsv_lower_level_cols[col_idx];
-    let col_start = trsv_lower_col_ptrs[col];
-    let col_end = trsv_lower_col_ptrs[col + 1];
-
-    // Get diagonal value
-    var diag: f32 = 1.0;
-    if (trsv_lower_params.unit_diagonal == 0u) {
-        let diag_idx = trsv_lower_diag_ptr[col];
-        if (diag_idx >= 0) {
-            diag = trsv_lower_values[diag_idx];
-        }
-    }
-
-    // x[col] = b[col] / L[col,col]
-    var x_col = trsv_lower_b[col];
-    if (trsv_lower_params.unit_diagonal == 0u && abs(diag) > 1e-15) {
-        x_col = x_col / diag;
-    }
-    trsv_lower_b[col] = x_col;
-
-    // Update b[row] for rows below diagonal
-    // Note: This uses non-atomic operations which is safe because
-    // columns in the same level don't affect each other's diagonal rows
-    for (var idx = col_start; idx < col_end; idx = idx + 1) {
-        let row = trsv_lower_row_indices[idx];
-        if (row > col) {
-            // Atomic subtraction for thread safety
-            // WGSL doesn't have atomicAdd for f32, so we use a workaround
-            // For correctness, we rely on level scheduling ensuring no conflicts
-            let old_val = trsv_lower_b[row];
-            trsv_lower_b[row] = old_val - trsv_lower_values[idx] * x_col;
-        }
-    }
-}
-
-// CSC Upper Triangular Solve - Backward Substitution
-// For each column j in the level:
-// x[j] = b[j] / U[j,j], then b[i] -= U[i,j] * x[j] for i < j
-struct TrsvCscUpperParams {
-    level_offset: u32,
-    level_size: u32,
-    n: u32,
+    unit_diagonal: u32, // 1 = the diagonal is one and not stored
     _pad: u32,
 }
 
-@group(0) @binding(0) var<storage, read> trsv_upper_level_cols: array<i32>;
-@group(0) @binding(1) var<storage, read> trsv_upper_col_ptrs: array<i32>;
-@group(0) @binding(2) var<storage, read> trsv_upper_row_indices: array<i32>;
-@group(0) @binding(3) var<storage, read> trsv_upper_values: array<f32>;
-@group(0) @binding(4) var<storage, read> trsv_upper_diag_ptr: array<i32>;
-@group(0) @binding(5) var<storage, read_write> trsv_upper_b: array<f32>;
-@group(0) @binding(6) var<uniform> trsv_upper_params: TrsvCscUpperParams;
+@group(0) @binding(0) var<storage, read> trsv_level_cols: array<i32>;
+@group(0) @binding(1) var<storage, read> trsv_col_ptrs: array<i32>;
+@group(0) @binding(2) var<storage, read> trsv_row_indices: array<i32>;
+@group(0) @binding(3) var<storage, read> trsv_values: array<f32>;
+@group(0) @binding(4) var<storage, read_write> trsv_b: array<atomic<u32>>;
+@group(0) @binding(5) var<uniform> trsv_params: TrsvCscParams;
 
 @compute @workgroup_size(256)
-fn sparse_trsv_csc_upper_level_f32(
+fn sparse_trsv_csc_level_f32(
     @builtin(global_invocation_id) gid_grid: vec3<u32>,
     @builtin(num_workgroups) nwg: vec3<u32>,
 ) {
     // Linear thread index over the 2-D dispatch grid.
-    let gid = vec3<u32>(gid_grid.x + gid_grid.y * nwg.x * 256u, 0u, 0u);
-    let tid = gid.x;
-    if (tid >= trsv_upper_params.level_size) {
+    let idx = gid_grid.x + gid_grid.y * nwg.x * 256u;
+    if (idx >= trsv_params.level_size) {
         return;
     }
 
-    let col_idx = trsv_upper_params.level_offset + tid;
-    let col = trsv_upper_level_cols[col_idx];
-    let col_start = trsv_upper_col_ptrs[col];
-    let col_end = trsv_upper_col_ptrs[col + 1];
+    let col = trsv_level_cols[trsv_params.level_offset + idx];
+    let col_start = trsv_col_ptrs[col];
+    let col_end = trsv_col_ptrs[col + 1];
 
-    // Get diagonal value
-    let diag_idx = trsv_upper_diag_ptr[col];
-    var diag: f32 = 1.0;
-    if (diag_idx >= 0) {
-        diag = trsv_upper_values[diag_idx];
-    }
-
-    // x[col] = b[col] / U[col,col]
-    var x_col = trsv_upper_b[col];
-    if (abs(diag) > 1e-15) {
-        x_col = x_col / diag;
-    }
-    trsv_upper_b[col] = x_col;
-
-    // Update b[row] for rows above diagonal
-    for (var idx = col_start; idx < col_end; idx = idx + 1) {
-        let row = trsv_upper_row_indices[idx];
-        if (row < col) {
-            let old_val = trsv_upper_b[row];
-            trsv_upper_b[row] = old_val - trsv_upper_values[idx] * x_col;
+    var x = bitcast<f32>(atomicLoad(&trsv_b[col]));
+    if (trsv_params.unit_diagonal == 0u) {
+        for (var slot = col_start; slot < col_end; slot = slot + 1) {
+            if (trsv_row_indices[slot] == col) {
+                x = x / trsv_values[slot];
+                break;
+            }
         }
-    }
-}
-
-// Find diagonal indices in CSC matrix
-struct FindDiagCscParams {
-    n: u32,
-    _pad1: u32,
-    _pad2: u32,
-    _pad3: u32,
-}
-
-@group(0) @binding(0) var<storage, read> find_diag_csc_col_ptrs: array<i32>;
-@group(0) @binding(1) var<storage, read> find_diag_csc_row_indices: array<i32>;
-@group(0) @binding(2) var<storage, read_write> find_diag_csc_diag_ptr: array<i32>;
-@group(0) @binding(3) var<uniform> find_diag_csc_params: FindDiagCscParams;
-
-@compute @workgroup_size(256)
-fn find_diag_indices_csc_f32(
-    @builtin(global_invocation_id) gid_grid: vec3<u32>,
-    @builtin(num_workgroups) nwg: vec3<u32>,
-) {
-    // Linear thread index over the 2-D dispatch grid.
-    let gid = vec3<u32>(gid_grid.x + gid_grid.y * nwg.x * 256u, 0u, 0u);
-    let col = gid.x;
-    if (col >= find_diag_csc_params.n) {
-        return;
+        atomicStore(&trsv_b[col], bitcast<u32>(x));
     }
 
-    let start = find_diag_csc_col_ptrs[col];
-    let end = find_diag_csc_col_ptrs[col + 1u];
-
-    find_diag_csc_diag_ptr[col] = -1; // Default: no diagonal found
-
-    for (var idx = start; idx < end; idx = idx + 1) {
-        if (find_diag_csc_row_indices[idx] == i32(col)) {
-            find_diag_csc_diag_ptr[col] = idx;
-            break;
+    for (var slot = col_start; slot < col_end; slot = slot + 1) {
+        let row = trsv_row_indices[slot];
+        if (row == col) {
+            continue;
+        }
+        let change = trsv_values[slot] * x;
+        var old = atomicLoad(&trsv_b[row]);
+        loop {
+            let wanted = bitcast<u32>(bitcast<f32>(old) - change);
+            let result = atomicCompareExchangeWeak(&trsv_b[row], old, wanted);
+            if (result.exchanged) {
+                break;
+            }
+            old = result.old_value;
         }
     }
 }

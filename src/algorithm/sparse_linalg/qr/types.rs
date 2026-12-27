@@ -14,7 +14,7 @@ use crate::tensor::Tensor;
 ///
 /// Q is stored implicitly as a sequence of Householder reflectors.
 /// R is stored explicitly in CSC format.
-/// P is the column permutation from COLAMD ordering.
+/// P is the column permutation.
 ///
 /// For GPU backends, Householder vectors and tau are stored GPU-resident only
 /// (`gpu_householder_values`, `gpu_tau`), and the CPU sparse fields
@@ -37,7 +37,8 @@ pub struct QrFactors<R: Runtime> {
     /// Shape: `[m, n]` but only first `rank` rows of each column are meaningful.
     pub r: CscData<R>,
 
-    /// Column permutation from COLAMD ordering.
+    /// Column permutation: the chosen ordering, with dependent columns moved last
+    /// by the CPU factorization.
     /// `col_perm[k]` = original column index of the k-th column in the permuted matrix.
     pub col_perm: Vec<usize>,
 
@@ -100,8 +101,9 @@ impl QrSymbolic {
 /// Configuration for sparse QR factorization
 #[derive(Debug, Clone)]
 pub struct QrOptions {
-    /// Tolerance for rank detection (default: 1e-12).
-    /// Diagonal entries of R with absolute value below this are treated as zero.
+    /// Tolerance for rank detection (default: 1e-12), as a share of the largest
+    /// column. A column whose part outside the earlier ones is no longer than
+    /// this share is treated as depending on them.
     pub rank_tolerance: f64,
 
     /// Column ordering strategy.

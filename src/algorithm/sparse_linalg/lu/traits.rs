@@ -3,7 +3,8 @@
 //! Defines the contract that all backends must implement for sparse LU
 //! numeric factorization using the Gilbert-Peierls algorithm.
 
-use crate::error::Result;
+use crate::algorithm::sparse_linalg::traits::validate_compressed;
+use crate::error::{Error, Result};
 use crate::runtime::Runtime;
 use crate::sparse::CscData;
 
@@ -189,33 +190,105 @@ pub trait SparseLuKernels<R: Runtime> {
 // Validation helpers
 // ============================================================================
 
-/// Validate that matrix pattern matches symbolic structure
+/// Check that a symbolic analysis holds every place that factorizing the matrix
+/// without swapping rows can fill
+///
+/// Follows each column of the matrix through the columns of L its `reach` lists:
+/// the reach must be complete and in increasing order, and whatever a column
+/// touches must have a place in L or U.
 pub fn validate_symbolic_pattern(
     col_ptrs: &[i64],
-    _row_indices: &[i64],
+    row_indices: &[i64],
     symbolic: &LuSymbolic,
 ) -> Result<()> {
     let n = symbolic.n;
-
+    let (l_ptrs, l_rows) = (&symbolic.l_col_ptrs, &symbolic.l_row_indices);
+    let (u_ptrs, u_rows) = (&symbolic.u_col_ptrs, &symbolic.u_row_indices);
     if col_ptrs.len() != n + 1 {
-        return Err(crate::error::Error::ShapeMismatch {
+        return Err(Error::ShapeMismatch {
             expected: vec![n + 1],
             got: vec![col_ptrs.len()],
         });
     }
+    validate_compressed(n, n, col_ptrs, row_indices, row_indices.len())?;
+    validate_compressed(n, n, l_ptrs, l_rows, l_rows.len())?;
+    validate_compressed(n, n, u_ptrs, u_rows, u_rows.len())?;
 
-    // Check that matrix nnz is compatible with symbolic
-    let matrix_nnz = col_ptrs[n] as usize;
-    let symbolic_nnz = symbolic.l_nnz() + symbolic.u_nnz();
-
-    if matrix_nnz > symbolic_nnz {
-        return Err(crate::error::Error::Internal(format!(
-            "Matrix has more nonzeros ({}) than symbolic structure allows ({})",
-            matrix_nnz, symbolic_nnz
-        )));
+    let rows_of = |ptrs: &[i64], k: usize| ptrs[k] as usize..ptrs[k + 1] as usize;
+    let incomplete = |k: usize, problem: &str| Error::InvalidArgument {
+        arg: "symbolic",
+        reason: format!("column {k} {problem}"),
+    };
+    if symbolic.reach.len() != n {
+        return Err(incomplete(symbolic.reach.len(), "has no reach"));
     }
 
+    // The last column whose factors, whose value and whose reach include each row
+    let mut placed = vec![usize::MAX; n];
+    let mut touched = vec![usize::MAX; n];
+    let mut listed = vec![usize::MAX; n];
+    let mut column: Vec<usize> = Vec::new();
+    for k in 0..n {
+        for &row in &u_rows[rows_of(u_ptrs, k)] {
+            if row as usize > k || std::mem::replace(&mut placed[row as usize], k) == k {
+                return Err(incomplete(
+                    k,
+                    "of U has a repeated row or one below the diagonal",
+                ));
+            }
+        }
+        for &row in &l_rows[rows_of(l_ptrs, k)] {
+            if row as usize <= k || std::mem::replace(&mut placed[row as usize], k) == k {
+                return Err(incomplete(
+                    k,
+                    "of L has a repeated row or one above its diagonal",
+                ));
+            }
+        }
+        column.clear();
+        for &row in &row_indices[rows_of(col_ptrs, k)] {
+            if std::mem::replace(&mut touched[row as usize], k) == k {
+                return Err(incomplete(k, "of the matrix has a repeated row"));
+            }
+            column.push(row as usize);
+        }
+        let mut next = 0;
+        for &j in &symbolic.reach[k] {
+            if j < next || j >= k {
+                return Err(incomplete(k, "has a reach out of order"));
+            }
+            next = j + 1;
+            listed[j] = k;
+            if touched[j] != k {
+                continue;
+            }
+            for &row in &l_rows[rows_of(l_ptrs, j)] {
+                if std::mem::replace(&mut touched[row as usize], k) != k {
+                    column.push(row as usize);
+                }
+            }
+        }
+        let missing = |&row: &usize| placed[row] != k || (row < k && listed[row] != k);
+        if column.iter().any(missing) {
+            return Err(incomplete(k, "fills a row the analysis has no place for"));
+        }
+    }
     Ok(())
+}
+
+/// Where the diagonal of each column of U is stored
+#[cfg(any(feature = "cuda", feature = "wgpu"))]
+pub(crate) fn diagonal_slots(symbolic: &LuSymbolic) -> Result<Vec<usize>> {
+    (0..symbolic.n)
+        .map(|k| {
+            (symbolic.u_col_ptrs[k] as usize..symbolic.u_col_ptrs[k + 1] as usize)
+                .find(|&slot| symbolic.u_row_indices[slot] as usize == k)
+                .ok_or_else(|| Error::InvalidArgument {
+                    arg: "symbolic",
+                    reason: format!("U has no diagonal in column {k}"),
+                })
+        })
+        .collect()
 }
 
 /// Validate dimensions for LU solve
@@ -226,13 +299,13 @@ pub fn validate_lu_solve_dims(
     let n = factors.row_perm.len();
 
     if b_shape.is_empty() {
-        return Err(crate::error::Error::Internal(
+        return Err(Error::Internal(
             "Right-hand side must be at least 1D".to_string(),
         ));
     }
 
     if b_shape[0] != n {
-        return Err(crate::error::Error::ShapeMismatch {
+        return Err(Error::ShapeMismatch {
             expected: vec![n],
             got: vec![b_shape[0]],
         });

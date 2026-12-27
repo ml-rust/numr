@@ -5,17 +5,11 @@
 //!
 //! # Algorithm Overview
 //!
-//! COLAMD works on the column-row graph of the matrix:
-//! 1. Build bipartite graph: columns and rows as nodes, nonzeros as edges
-//! 2. Iteratively select column with minimum degree (fewest incident rows)
-//! 3. "Eliminate" the column: merge its rows into a superrow
-//! 4. Update degrees of affected columns
-//! 5. Use aggressive absorption to reduce graph size
-//!
-//! # Complexity
-//!
-//! - Time: O(nnz) for typical matrices
-//! - Space: O(nnz) for the working graph
+//! Repeatedly orders the column that shares rows with the fewest others, then
+//! joins its rows into one, which is what eliminating the column does to the
+//! places the factors fill. How many columns share a row is bounded by the sum
+//! of the row lengths, so no row structure of A^T*A is ever formed. Dense rows
+//! are ignored and dense columns go last.
 //!
 //! # References
 //!
@@ -23,6 +17,10 @@
 //! "A column approximate minimum degree ordering algorithm."
 //! ACM Transactions on Mathematical Software, 30(3), 353-376.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+use crate::algorithm::sparse_linalg::traits::validate_compressed;
 use crate::error::{Error, Result};
 
 /// Options for COLAMD algorithm.
@@ -66,84 +64,6 @@ pub struct ColamdStats {
     pub n_cols_ordered: usize,
 }
 
-/// Marker values for the algorithm state.
-const DEAD: i32 = -1;
-
-/// Column state during elimination.
-#[derive(Debug, Clone)]
-struct Column {
-    /// Number of rows in this column (degree).
-    degree: i32,
-    /// Head of the row list for this column, or DEAD if eliminated.
-    head: i32,
-    /// Length of the row list.
-    length: i32,
-    /// Score for ordering (approximate degree after elimination).
-    score: i32,
-    /// Previous column in degree list.
-    prev: i32,
-    /// Next column in degree list.
-    next: i32,
-    /// Parent in elimination tree (for mass elimination).
-    _parent: i32,
-    /// Order in the output permutation, or -1 if not yet ordered.
-    order: i32,
-}
-
-impl Column {
-    fn new() -> Self {
-        Self {
-            degree: 0,
-            head: -1,
-            length: 0,
-            score: 0,
-            prev: -1,
-            next: -1,
-            _parent: -1,
-            order: -1,
-        }
-    }
-
-    fn is_dead(&self) -> bool {
-        self.head == DEAD
-    }
-
-    fn is_alive(&self) -> bool {
-        self.head != DEAD
-    }
-}
-
-/// Row state during elimination.
-#[derive(Debug, Clone)]
-struct Row {
-    /// Number of columns in this row.
-    degree: i32,
-    /// Head of the column list for this row.
-    _head: i32,
-    /// Length of the column list.
-    _length: i32,
-    /// Mark for detecting duplicates during superrow merge.
-    _mark: i32,
-    /// First column in the row (for pivot detection).
-    _first_col: i32,
-}
-
-impl Row {
-    fn new() -> Self {
-        Self {
-            degree: 0,
-            _head: -1,
-            _length: 0,
-            _mark: 0,
-            _first_col: -1,
-        }
-    }
-
-    fn is_alive(&self) -> bool {
-        self.degree != DEAD
-    }
-}
-
 /// Compute COLAMD column ordering.
 ///
 /// # Arguments
@@ -165,301 +85,121 @@ pub fn colamd(
     row_indices: &[i64],
     options: &ColamdOptions,
 ) -> Result<(Vec<usize>, ColamdStats)> {
-    // Validate inputs
-    if col_ptrs.len() != n_cols + 1 {
-        return Err(Error::InvalidArgument {
-            arg: "col_ptrs",
-            reason: format!(
-                "length {} does not match n_cols + 1 = {}",
-                col_ptrs.len(),
-                n_cols + 1
-            ),
-        });
-    }
-
-    let nnz = col_ptrs[n_cols] as usize;
+    let nnz = col_ptrs.last().map_or(0, |&end| end.max(0) as usize);
     if row_indices.len() < nnz {
         return Err(Error::InvalidArgument {
             arg: "row_indices",
             reason: format!("length {} is less than nnz = {}", row_indices.len(), nnz),
         });
     }
-
-    // Handle trivial cases
-    if n_cols == 0 {
-        return Ok((vec![], ColamdStats::default()));
-    }
+    let row_indices = &row_indices[..nnz];
+    validate_compressed(n_cols, n_rows, col_ptrs, row_indices, nnz)?;
 
     let mut stats = ColamdStats::default();
+    let dense_row = (options.dense_row_threshold * n_cols as f64).ceil() as usize;
+    let dense_col = (options.dense_col_threshold * n_rows as f64).ceil() as usize;
 
-    // Initialize column and row structures
-    let mut cols: Vec<Column> = vec![Column::new(); n_cols];
-    let mut rows: Vec<Row> = vec![Row::new(); n_rows];
-
-    // Compute row and column degrees, detect dense rows/cols
-    let dense_row_count = (options.dense_row_threshold * n_cols as f64).ceil() as i32;
-    let dense_col_count = (options.dense_col_threshold * n_rows as f64).ceil() as i32;
-
-    // First pass: count column degrees and mark dense columns
-    let mut dense_cols: Vec<usize> = Vec::new();
-    let mut empty_cols: Vec<usize> = Vec::new();
-
+    // Which columns each row still joins, and which rows each column is in
+    let mut row_cols: Vec<Vec<usize>> = vec![Vec::new(); n_rows];
+    let mut col_rows: Vec<Vec<usize>> = Vec::with_capacity(n_cols);
+    let mut dense = Vec::new();
     for j in 0..n_cols {
-        let start = col_ptrs[j] as usize;
-        let end = col_ptrs[j + 1] as usize;
-        let degree = (end - start) as i32;
-
-        if degree == 0 {
-            empty_cols.push(j);
-            cols[j].head = DEAD;
-            stats.n_empty_cols += 1;
-        } else if degree > dense_col_count {
-            dense_cols.push(j);
-            cols[j].head = DEAD;
-            stats.n_dense_cols += 1;
-        } else {
-            cols[j].degree = degree;
-            cols[j].length = degree;
-            cols[j].head = start as i32;
+        let span = col_ptrs[j] as usize..col_ptrs[j + 1] as usize;
+        let mut rows: Vec<usize> = row_indices[span].iter().map(|&i| i as usize).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        stats.n_empty_cols += usize::from(rows.is_empty());
+        if rows.len() > dense_col {
+            dense.push(j);
+            rows.clear();
         }
+        rows.iter().for_each(|&i| row_cols[i].push(j));
+        col_rows.push(rows);
+    }
+    stats.n_dense_cols = dense.len();
+    for cols in row_cols.iter_mut().filter(|cols| cols.len() > dense_row) {
+        cols.clear();
+        stats.n_dense_rows += 1;
+    }
+    for rows in col_rows.iter_mut() {
+        rows.retain(|&i| !row_cols[i].is_empty());
     }
 
-    // Second pass: count row degrees, excluding dense columns
-    for j in 0..n_cols {
-        if cols[j].is_dead() {
+    // Columns without rows take no part in the elimination and go first
+    let mut ordered = vec![false; n_cols];
+    dense.iter().for_each(|&j| ordered[j] = true);
+    let mut perm: Vec<usize> = (0..n_cols)
+        .filter(|&j| !ordered[j] && col_rows[j].is_empty())
+        .collect();
+    perm.iter().for_each(|&j| ordered[j] = true);
+
+    // An upper bound of how many columns share a row with each one
+    let mut degrees: Vec<usize> = col_rows
+        .iter()
+        .map(|rows| {
+            let shared: usize = rows.iter().map(|&i| row_cols[i].len() - 1).sum();
+            shared.min(n_cols)
+        })
+        .collect();
+    // Entries whose degree has changed since they were queued are skipped
+    let mut queue: BinaryHeap<Reverse<(usize, usize)>> = (0..n_cols)
+        .filter(|&j| !ordered[j])
+        .map(|j| Reverse((degrees[j], j)))
+        .collect();
+
+    let mut seen = vec![usize::MAX; n_cols];
+    let mut common = vec![0usize; n_rows];
+    while let Some(Reverse((queued, pivot))) = queue.pop() {
+        if ordered[pivot] || queued != degrees[pivot] {
             continue;
         }
+        ordered[pivot] = true;
+        perm.push(pivot);
 
-        let start = col_ptrs[j] as usize;
-        let end = col_ptrs[j + 1] as usize;
-
-        for idx in start..end {
-            let i = row_indices[idx] as usize;
-            if i < n_rows {
-                rows[i].degree += 1;
+        // Eliminating a column joins its rows into one with all their columns
+        let joined = std::mem::take(&mut col_rows[pivot]);
+        let mut union = Vec::new();
+        for &row in &joined {
+            for j in std::mem::take(&mut row_cols[row]) {
+                if !ordered[j] && std::mem::replace(&mut seen[j], pivot) != pivot {
+                    union.push(j);
+                }
             }
         }
-    }
-
-    // Mark dense rows
-    for i in 0..n_rows {
-        if rows[i].degree > dense_row_count {
-            rows[i].degree = DEAD;
-            stats.n_dense_rows += 1;
-        }
-    }
-
-    // Recount column degrees excluding dense rows
-    for j in 0..n_cols {
-        if cols[j].is_dead() {
+        let Some(&kept) = joined.first() else {
             continue;
-        }
-
-        let start = col_ptrs[j] as usize;
-        let end = col_ptrs[j + 1] as usize;
-        let mut new_degree = 0i32;
-
-        for idx in start..end {
-            let i = row_indices[idx] as usize;
-            if i < n_rows && rows[i].is_alive() {
-                new_degree += 1;
+        };
+        // How many columns of each other row the joined row has as well. A row
+        // that lies wholly within it adds nothing and disappears.
+        let mut met = Vec::new();
+        for &j in &union {
+            col_rows[j].retain(|&i| !row_cols[i].is_empty());
+            for &row in &col_rows[j] {
+                if common[row] == 0 {
+                    met.push(row);
+                }
+                common[row] += 1;
             }
         }
-
-        cols[j].degree = new_degree;
-        cols[j].score = new_degree;
-
-        if new_degree == 0 {
-            // Column became empty after removing dense rows
-            empty_cols.push(j);
-            cols[j].head = DEAD;
+        for &row in &met {
+            if common[row] == row_cols[row].len() {
+                row_cols[row].clear();
+            }
         }
+        for &j in &union {
+            let rows = &mut col_rows[j];
+            rows.retain(|&i| !row_cols[i].is_empty());
+            let beyond: usize = rows.iter().map(|&i| row_cols[i].len() - common[i]).sum();
+            rows.push(kept);
+            degrees[j] = (union.len() - 1 + beyond).min(n_cols);
+            queue.push(Reverse((degrees[j], j)));
+        }
+        met.iter().for_each(|&row| common[row] = 0);
+        row_cols[kept] = union;
     }
 
-    // Build degree lists for minimum degree selection
-    // degree_head[d] = first column with degree d
-    let max_degree = n_rows.min(n_cols);
-    let mut degree_head: Vec<i32> = vec![-1; max_degree + 1];
-
-    for j in 0..n_cols {
-        if cols[j].is_alive() {
-            let d = cols[j].score as usize;
-            if d <= max_degree {
-                let head = degree_head[d];
-                cols[j].next = head;
-                cols[j].prev = -1;
-                if head >= 0 {
-                    cols[head as usize].prev = j as i32;
-                }
-                degree_head[d] = j as i32;
-            }
-        }
-    }
-
-    // Build row-to-column adjacency (working copy that we'll modify)
-    let mut row_col_adj: Vec<Vec<usize>> = vec![Vec::new(); n_rows];
-    for j in 0..n_cols {
-        if cols[j].is_dead() {
-            continue;
-        }
-
-        let start = col_ptrs[j] as usize;
-        let end = col_ptrs[j + 1] as usize;
-
-        for idx in start..end {
-            let i = row_indices[idx] as usize;
-            if i < n_rows && rows[i].is_alive() {
-                row_col_adj[i].push(j);
-            }
-        }
-    }
-
-    // Main elimination loop
-    let mut perm: Vec<usize> = Vec::with_capacity(n_cols);
-    let mut min_degree = 0usize;
-    let mut n_ordered = 0usize;
-    let _n_to_order = n_cols - empty_cols.len() - dense_cols.len();
-
-    // Place empty columns first
-    for &j in &empty_cols {
-        cols[j].order = perm.len() as i32;
-        perm.push(j);
-        n_ordered += 1;
-    }
-
-    // Main loop: select minimum degree column and eliminate
-    while n_ordered < n_cols - dense_cols.len() {
-        // Find minimum degree column
-        while min_degree <= max_degree && degree_head[min_degree] < 0 {
-            min_degree += 1;
-        }
-
-        if min_degree > max_degree {
-            break;
-        }
-
-        // Select pivot column (first in the degree list)
-        let pivot_col = degree_head[min_degree] as usize;
-
-        // Remove from degree list
-        let next = cols[pivot_col].next;
-        degree_head[min_degree] = next;
-        if next >= 0 {
-            cols[next as usize].prev = -1;
-        }
-
-        // Order this column
-        cols[pivot_col].order = perm.len() as i32;
-        cols[pivot_col].head = DEAD;
-        perm.push(pivot_col);
-        n_ordered += 1;
-
-        // Collect rows affected by this pivot
-        let start = col_ptrs[pivot_col] as usize;
-        let end = col_ptrs[pivot_col + 1] as usize;
-        let mut affected_rows: Vec<usize> = Vec::new();
-
-        for idx in start..end {
-            let i = row_indices[idx] as usize;
-            if i < n_rows && rows[i].is_alive() {
-                affected_rows.push(i);
-            }
-        }
-
-        // Collect columns that share rows with pivot (excluding pivot)
-        let mut affected_cols: Vec<usize> = Vec::new();
-        let mut col_seen: Vec<bool> = vec![false; n_cols];
-        col_seen[pivot_col] = true;
-
-        for &i in &affected_rows {
-            for &j in &row_col_adj[i] {
-                if !col_seen[j] && cols[j].is_alive() {
-                    col_seen[j] = true;
-                    affected_cols.push(j);
-                }
-            }
-        }
-
-        // Remove pivot column from row adjacency lists and update degrees
-        for &i in &affected_rows {
-            row_col_adj[i].retain(|&j| j != pivot_col);
-            rows[i].degree -= 1;
-
-            // If row becomes empty, mark it dead
-            if rows[i].degree <= 0 {
-                rows[i].degree = DEAD;
-            }
-        }
-
-        // Update affected columns: recompute scores
-        for &j in &affected_cols {
-            // Remove from current degree list
-            let old_score = cols[j].score as usize;
-            if old_score <= max_degree {
-                let prev = cols[j].prev;
-                let next = cols[j].next;
-
-                if prev >= 0 {
-                    cols[prev as usize].next = next;
-                } else if degree_head[old_score] == j as i32 {
-                    degree_head[old_score] = next;
-                }
-
-                if next >= 0 {
-                    cols[next as usize].prev = prev;
-                }
-            }
-
-            // Recompute degree (count alive rows)
-            let start = col_ptrs[j] as usize;
-            let end = col_ptrs[j + 1] as usize;
-            let mut new_degree = 0i32;
-
-            for idx in start..end {
-                let i = row_indices[idx] as usize;
-                if i < n_rows && rows[i].is_alive() {
-                    new_degree += 1;
-                }
-            }
-
-            cols[j].degree = new_degree;
-            cols[j].score = new_degree;
-
-            if new_degree == 0 {
-                // Column became empty
-                cols[j].order = perm.len() as i32;
-                cols[j].head = DEAD;
-                perm.push(j);
-                n_ordered += 1;
-            } else {
-                // Re-insert into degree list
-                let d = new_degree as usize;
-                if d <= max_degree {
-                    let head = degree_head[d];
-                    cols[j].next = head;
-                    cols[j].prev = -1;
-                    if head >= 0 {
-                        cols[head as usize].prev = j as i32;
-                    }
-                    degree_head[d] = j as i32;
-
-                    // Update min_degree hint
-                    if d < min_degree {
-                        min_degree = d;
-                    }
-                }
-            }
-        }
-    }
-
-    // Place dense columns last
-    for &j in &dense_cols {
-        cols[j].order = perm.len() as i32;
-        perm.push(j);
-    }
-
+    perm.extend(dense);
     stats.n_cols_ordered = perm.len();
-
     Ok((perm, stats))
 }
 

@@ -27,6 +27,10 @@ version. Every later entry is a delta against the one below it.
 - `sobol` refuses a `skip` past the 32-bit length of the sequence on every backend, where the CPU and CUDA repeated points.
 - `det` of a singular matrix is 0 and `slogdet` minus infinity on the CPU, where both were an error.
 - `funm` on the CPU refuses a matrix with complex eigenvalues, which a function of real numbers cannot answer.
+- `sparse_lu_cuda` and `sparse_lu_wgpu` refuse a symbolic analysis without room for all fill, and a zero pivot unless a diagonal shift is given.
+- `QrOptions::rank_tolerance` is a share of the largest column, where it was an absolute number.
+- `colamd` orders by the fill each column causes, and QR factors of a grid matrix have less than half of their former entries.
+- The sparse column kernels for CUDA read their scale and pivot from device memory. Pass a device address.
 
 ### Fixed
 
@@ -48,6 +52,13 @@ version. Every later entry is a delta against the one below it.
 - `svd_decompose` on the CPU returns orthonormal singular vectors for a rank deficient matrix.
 - `matrix_rank` on the CPU counts singular values, where some matrices had too low a rank.
 - `solve`, `inverse`, `qr_decompose`, `eig_decompose_symmetric` and `cond` on the CPU judge a matrix by its own scale, where one with small elements counted as singular or zero.
+- Sparse LU on the CPU returns true factors when rows are swapped, where the factors and the solution were wrong.
+- Sparse LU on CUDA and WebGPU returns true factors, where only diagonal matrices were right and WebGPU failed outright.
+- Sparse LU and QR solves on the CPU read a matrix of right-hand sides by column, where the numbers were mixed up or left out.
+- Sparse QR on the CPU finds the smallest residual when some columns depend on others.
+- `colamd` lists every column of a matrix with fewer columns than rows, where it left some out and QR panicked.
+- `ilu0`, `ic0` and `iluk` accept rows that do not list their columns in order, and `iluk` keeps all fill of its level.
+- The drop tolerance of `ilu0` and `ic0` no longer removes the diagonal.
 - A tensor too large for memory is an error in `zeros`, `ones`, `full_scalar` and `repeat_interleave` on the CPU instead of ending the process.
 
 ## [1.2.0] - 2026-12-10

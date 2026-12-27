@@ -1,571 +1,227 @@
 //! CUDA implementation of sparse LU factorization
 //!
-//! **Static Pivoting Mode**: No row swaps, threshold-based pivot adjustment
-//!
-//! This implementation keeps ALL data on GPU with zero intermediate transfers:
-//! 1. Structure (col_ptrs, row_indices) on CPU drives the algorithm
-//! 2. Matrix values and index arrays transferred to GPU ONCE at start
-//! 3. L/U buffers pre-allocated based on symbolic structure
-//! 4. Numeric factorization with GPU kernels (scatter, axpy, gather, divide)
-//! 5. L/U transferred back ONCE at end
-//!
-//! **Key Design**: Pointer offsets into pre-allocated GPU buffers, not per-column allocations.
+//! **Static pivoting**: the diagonal is the pivot and rows are never swapped, so
+//! the symbolic analysis gives the exact places of the factors beforehand. The
+//! structure stays on the host and drives the launches; all arithmetic runs in
+//! GPU kernels. For each column of A: scatter it into a dense vector, subtract
+//! the columns of L that reach it, then gather its parts of U and L and divide
+//! the latter by the pivot.
 
-#[cfg(feature = "cuda")]
+use crate::algorithm::sparse_linalg::lu::traits::{diagonal_slots, validate_symbolic_pattern};
 use crate::algorithm::sparse_linalg::lu::types::{LuFactors, LuOptions, LuSymbolic};
-#[cfg(feature = "cuda")]
 use crate::algorithm::sparse_linalg::traits::validate_square_sparse;
-#[cfg(feature = "cuda")]
-use crate::dtype::DType;
-#[cfg(feature = "cuda")]
+use crate::dtype::{DType, Element};
 use crate::error::{Error, Result};
-#[cfg(feature = "cuda")]
 use crate::runtime::cuda::kernels::{
     launch_sparse_axpy_f32, launch_sparse_axpy_f64, launch_sparse_divide_pivot_f32,
     launch_sparse_divide_pivot_f64, launch_sparse_gather_clear_f32, launch_sparse_gather_clear_f64,
-    launch_sparse_scatter_f32, launch_sparse_scatter_f64,
+    launch_sparse_scatter_f32, launch_sparse_scatter_f64, launch_sparse_shift_pivot_f32,
+    launch_sparse_shift_pivot_f64,
 };
-#[cfg(feature = "cuda")]
 use crate::runtime::cuda::{CudaClient, CudaRuntime};
-#[cfg(feature = "cuda")]
 use crate::sparse::CscData;
-#[cfg(feature = "cuda")]
 use crate::tensor::Tensor;
+
+/// Indices as an `i32` tensor, the index type of the kernels. Tensors on the GPU
+/// cannot be empty, so an empty list becomes a single zero.
+fn index_tensor(
+    indices: &[i64],
+    device: &<CudaRuntime as crate::runtime::Runtime>::Device,
+) -> Result<Tensor<CudaRuntime>> {
+    let mut narrow = indices
+        .iter()
+        .map(|&i| {
+            i32::try_from(i).map_err(|_| Error::InvalidArgument {
+                arg: "matrix",
+                reason: format!("index {i} does not fit the 32-bit indices of the kernels"),
+            })
+        })
+        .collect::<Result<Vec<i32>>>()?;
+    if narrow.is_empty() {
+        narrow.push(0);
+    }
+    Tensor::from_slice(&narrow, &[narrow.len()], device)
+}
 
 /// Sparse LU factorization with full symbolic information (CUDA, static pivoting)
 ///
-/// Uses GPU kernels with zero intermediate transfers. Pre-allocates L/U based on
-/// symbolic structure and performs all numeric factorization on GPU.
-#[cfg(feature = "cuda")]
+/// `symbolic` must hold every place the factors fill in; one that does not is an
+/// error. A pivot below `options.pivot_threshold` is replaced by
+/// `options.diagonal_shift` when that is positive and is an error otherwise.
 pub fn sparse_lu_cuda(
     client: &CudaClient,
     a: &CscData<CudaRuntime>,
     symbolic: &LuSymbolic,
     options: &LuOptions,
 ) -> Result<LuFactors<CudaRuntime>> {
-    let n = validate_square_sparse(a.shape)?;
-    let dtype = a.values().dtype();
-
-    if dtype != DType::F32 && dtype != DType::F64 {
-        return Err(Error::UnsupportedDType {
+    match a.values().dtype() {
+        DType::F32 => factorize::<f32>(client, a, symbolic, options),
+        DType::F64 => factorize::<f64>(client, a, symbolic, options),
+        dtype => Err(Error::UnsupportedDType {
             dtype,
             op: "sparse_lu_cuda",
-        });
+        }),
     }
+}
 
-    if n != symbolic.n {
-        return Err(Error::ShapeMismatch {
-            expected: vec![symbolic.n, symbolic.n],
-            got: vec![n, n],
-        });
-    }
+fn factorize<T: Element>(
+    client: &CudaClient,
+    a: &CscData<CudaRuntime>,
+    symbolic: &LuSymbolic,
+    options: &LuOptions,
+) -> Result<LuFactors<CudaRuntime>> {
+    let n = validate_square_sparse(a.shape)?;
+    let dtype = T::DTYPE;
+    let double = dtype == DType::F64;
 
-    // Extract CSC structure (stays on CPU for algorithm control)
     let col_ptrs: Vec<i64> = a.col_ptrs().to_vec();
-
-    // ==========================================================================
-    // STEP 1: Transfer ALL data to GPU ONCE at start
-    // ==========================================================================
+    let row_indices: Vec<i64> = a.row_indices().to_vec();
+    validate_symbolic_pattern(&col_ptrs, &row_indices, symbolic)?;
+    let pivots = diagonal_slots(symbolic)?;
 
     let device = a.values().device();
+    let a_rows = index_tensor(&row_indices, device)?;
+    let l_rows = index_tensor(&symbolic.l_row_indices, device)?;
+    let u_rows = index_tensor(&symbolic.u_row_indices, device)?;
+    let a_values = a.values().contiguous()?;
+    let l_values = Tensor::<CudaRuntime>::zeros(&[symbolic.l_nnz().max(1)], dtype, device)?;
+    let u_values = Tensor::<CudaRuntime>::zeros(&[symbolic.u_nnz().max(1)], dtype, device)?;
+    let work = Tensor::<CudaRuntime>::zeros(&[n.max(1)], dtype, device)?;
 
-    // A's row_indices as i32 (CUDA kernels use int)
-    let a_row_indices_i32: Vec<i32> = a
-        .row_indices()
-        .to_vec::<i64>()
-        .iter()
-        .map(|&x| x as i32)
-        .collect();
-    let a_row_indices_gpu =
-        Tensor::<CudaRuntime>::from_slice(&a_row_indices_i32, &[a_row_indices_i32.len()], &device)?;
-
-    // L's row_indices as i32 (from symbolic structure)
-    let l_row_indices_i32: Vec<i32> = symbolic.l_row_indices.iter().map(|&x| x as i32).collect();
-    let l_row_indices_gpu =
-        Tensor::<CudaRuntime>::from_slice(&l_row_indices_i32, &[l_row_indices_i32.len()], &device)?;
-
-    // U's row_indices as i32 (from symbolic structure)
-    let u_row_indices_i32: Vec<i32> = symbolic.u_row_indices.iter().map(|&x| x as i32).collect();
-    let u_row_indices_gpu =
-        Tensor::<CudaRuntime>::from_slice(&u_row_indices_i32, &[u_row_indices_i32.len()], &device)?;
-
-    // Pre-allocate L and U values on GPU based on symbolic pattern
-    let l_nnz = symbolic.l_row_indices.len();
-    let u_nnz = symbolic.u_row_indices.len();
-    let l_values_gpu = Tensor::<CudaRuntime>::zeros(&[l_nnz], dtype, &device)?;
-    let u_values_gpu = Tensor::<CudaRuntime>::zeros(&[u_nnz], dtype, &device)?;
-
-    // Work vector on GPU (dense, size n)
-    let work_gpu = Tensor::<CudaRuntime>::zeros(&[n], dtype, &device)?;
-
-    // ==========================================================================
-    // STEP 2: Run factorization (all computation on GPU)
-    // ==========================================================================
-
-    match dtype {
-        DType::F32 => {
-            run_factorization_f32(
-                client,
-                n,
-                &col_ptrs,
-                a.values(),
-                &a_row_indices_gpu,
-                &l_values_gpu,
-                &l_row_indices_gpu,
-                &u_values_gpu,
-                &u_row_indices_gpu,
-                &work_gpu,
-                symbolic,
-                options,
-            )?;
-        }
-        DType::F64 => {
-            run_factorization_f64(
-                client,
-                n,
-                &col_ptrs,
-                a.values(),
-                &a_row_indices_gpu,
-                &l_values_gpu,
-                &l_row_indices_gpu,
-                &u_values_gpu,
-                &u_row_indices_gpu,
-                &work_gpu,
-                symbolic,
-                options,
-            )?;
-        }
-        _ => unreachable!(),
+    let (context, stream, index) = (&client.context, &client.stream, client.device.index);
+    // The kernel for this element type, unless there is nothing for it to do
+    macro_rules! launch {
+        ($single:ident, $double:ident, $count:expr, $($arg:expr),*) => {
+            if $count > 0 {
+                // SAFETY: every index was checked against the matrix size and the
+                // symbolic analysis, and the tensors outlive the synchronization
+                // that `to_vec` performs below.
+                unsafe {
+                    if double {
+                        $double(context, stream, index, $($arg,)* $count)?;
+                    } else {
+                        $single(context, stream, index, $($arg,)* $count)?;
+                    }
+                }
+            }
+        };
     }
-
-    // ==========================================================================
-    // STEP 3: Transfer results back from GPU ONCE at end
-    // ==========================================================================
-
-    let l = match dtype {
-        DType::F32 => CscData::<CudaRuntime>::from_slices(
-            &symbolic.l_col_ptrs,
-            &symbolic.l_row_indices,
-            &l_values_gpu.to_vec::<f32>(),
-            [n, n],
-            &device,
-        )?,
-        DType::F64 => CscData::<CudaRuntime>::from_slices(
-            &symbolic.l_col_ptrs,
-            &symbolic.l_row_indices,
-            &l_values_gpu.to_vec::<f64>(),
-            [n, n],
-            &device,
-        )?,
-        _ => unreachable!(),
+    let value = |tensor: &Tensor<CudaRuntime>, slot: usize| {
+        tensor.ptr() + (slot * dtype.size_in_bytes()) as u64
     };
-
-    let u = match dtype {
-        DType::F32 => CscData::<CudaRuntime>::from_slices(
-            &symbolic.u_col_ptrs,
-            &symbolic.u_row_indices,
-            &u_values_gpu.to_vec::<f32>(),
-            [n, n],
-            &device,
-        )?,
-        DType::F64 => CscData::<CudaRuntime>::from_slices(
-            &symbolic.u_col_ptrs,
-            &symbolic.u_row_indices,
-            &u_values_gpu.to_vec::<f64>(),
-            [n, n],
-            &device,
-        )?,
-        _ => unreachable!(),
+    let row = |tensor: &Tensor<CudaRuntime>, slot: usize| {
+        tensor.ptr() + (slot * std::mem::size_of::<i32>()) as u64
     };
+    // Offset and length of column j
+    let column = |ptrs: &[i64], j: usize| (ptrs[j] as usize, (ptrs[j + 1] - ptrs[j]) as i32);
+    let shift = options.diagonal_shift;
 
-    // No row permutations (static pivoting)
-    let row_perm: Vec<usize> = (0..n).collect();
-    let row_perm_inv: Vec<usize> = (0..n).collect();
+    for k in 0..n {
+        let (at, count) = column(&col_ptrs, k);
+        launch!(
+            launch_sparse_scatter_f32,
+            launch_sparse_scatter_f64,
+            count,
+            value(&a_values, at),
+            row(&a_rows, at),
+            work.ptr()
+        );
+
+        for &j in &symbolic.reach[k] {
+            let (at, count) = column(&symbolic.l_col_ptrs, j);
+            launch!(
+                launch_sparse_axpy_f32,
+                launch_sparse_axpy_f64,
+                count,
+                value(&work, j),
+                value(&l_values, at),
+                row(&l_rows, at),
+                work.ptr()
+            );
+        }
+
+        let (at, count) = column(&symbolic.u_col_ptrs, k);
+        launch!(
+            launch_sparse_gather_clear_f32,
+            launch_sparse_gather_clear_f64,
+            count,
+            work.ptr(),
+            row(&u_rows, at),
+            value(&u_values, at)
+        );
+        let pivot = value(&u_values, pivots[k]);
+        if shift > 0.0 {
+            let threshold = options.pivot_threshold;
+            // SAFETY: `pivot` points at the diagonal entry of column k of U
+            unsafe {
+                if double {
+                    launch_sparse_shift_pivot_f64(context, stream, index, pivot, threshold, shift)?;
+                } else {
+                    let (threshold, shift) = (threshold as f32, shift as f32);
+                    launch_sparse_shift_pivot_f32(context, stream, index, pivot, threshold, shift)?;
+                }
+            }
+        }
+
+        let (at, count) = column(&symbolic.l_col_ptrs, k);
+        launch!(
+            launch_sparse_gather_clear_f32,
+            launch_sparse_gather_clear_f64,
+            count,
+            work.ptr(),
+            row(&l_rows, at),
+            value(&l_values, at)
+        );
+        launch!(
+            launch_sparse_divide_pivot_f32,
+            launch_sparse_divide_pivot_f64,
+            count,
+            value(&l_values, at),
+            pivot
+        );
+    }
+    client
+        .stream
+        .synchronize()
+        .map_err(|e| Error::Internal(format!("CUDA stream synchronization failed: {:?}", e)))?;
+
+    let l_host: Vec<T> = l_values.to_vec();
+    let u_host: Vec<T> = u_values.to_vec();
+    if options.check_zeros && shift <= 0.0 {
+        for (k, &slot) in pivots.iter().enumerate() {
+            let pivot = u_host[slot].to_f64();
+            if pivot.is_nan() || pivot == 0.0 || pivot.abs() < options.pivot_threshold {
+                return Err(Error::Internal(format!(
+                    "Zero pivot at column {} (value: {}); rows are not swapped on the GPU",
+                    k, pivot
+                )));
+            }
+        }
+    }
 
     Ok(LuFactors {
-        l,
-        u,
-        row_perm,
-        row_perm_inv,
+        l: CscData::from_slices(
+            &symbolic.l_col_ptrs,
+            &symbolic.l_row_indices,
+            &l_host[..symbolic.l_nnz()],
+            [n, n],
+            device,
+        )?,
+        u: CscData::from_slices(
+            &symbolic.u_col_ptrs,
+            &symbolic.u_row_indices,
+            &u_host[..symbolic.u_nnz()],
+            [n, n],
+            device,
+        )?,
+        row_perm: (0..n).collect(),
+        row_perm_inv: (0..n).collect(),
     })
-}
-
-/// GPU factorization loop for f32
-#[cfg(feature = "cuda")]
-#[allow(clippy::too_many_arguments)]
-fn run_factorization_f32(
-    client: &CudaClient,
-    n: usize,
-    col_ptrs: &[i64],
-    a_values_gpu: &Tensor<CudaRuntime>,
-    a_row_indices_gpu: &Tensor<CudaRuntime>,
-    l_values_gpu: &Tensor<CudaRuntime>,
-    l_row_indices_gpu: &Tensor<CudaRuntime>,
-    u_values_gpu: &Tensor<CudaRuntime>,
-    u_row_indices_gpu: &Tensor<CudaRuntime>,
-    work_gpu: &Tensor<CudaRuntime>,
-    symbolic: &LuSymbolic,
-    options: &LuOptions,
-) -> Result<()> {
-    let context = &client.context;
-    let stream = &client.stream;
-    let device_index = client.device.index;
-
-    // Base GPU pointers
-    let a_values_ptr = a_values_gpu.ptr();
-    let a_row_indices_ptr = a_row_indices_gpu.ptr();
-    let l_values_ptr = l_values_gpu.ptr();
-    let l_row_indices_ptr = l_row_indices_gpu.ptr();
-    let u_values_ptr = u_values_gpu.ptr();
-    let u_row_indices_ptr = u_row_indices_gpu.ptr();
-    let work_ptr = work_gpu.ptr();
-
-    let elem_size = std::mem::size_of::<f32>() as u64;
-    let idx_size = std::mem::size_of::<i32>() as u64;
-
-    for k in 0..n {
-        // ======================================================================
-        // Step 1: Scatter column k of A into work vector
-        // work[A.row_indices[i]] = A.values[i] for i in col range
-        // ======================================================================
-        let a_col_start = col_ptrs[k] as usize;
-        let a_col_end = col_ptrs[k + 1] as usize;
-        let a_col_nnz = a_col_end - a_col_start;
-
-        if a_col_nnz > 0 {
-            let values_offset = a_values_ptr + (a_col_start as u64) * elem_size;
-            let indices_offset = a_row_indices_ptr + (a_col_start as u64) * idx_size;
-
-            unsafe {
-                launch_sparse_scatter_f32(
-                    context,
-                    stream,
-                    device_index,
-                    values_offset,
-                    indices_offset,
-                    work_ptr,
-                    a_col_nnz as i32,
-                )?;
-            }
-        }
-
-        // ======================================================================
-        // Step 2: Sparse triangular solve - for each column j in reach(k)
-        // work[L.row_indices[i]] -= L.values[i] * work[j] for j < k
-        // ======================================================================
-        for &j in &symbolic.reach[k] {
-            if j >= k {
-                continue;
-            }
-
-            let l_col_start = symbolic.l_col_ptrs[j] as usize;
-            let l_col_end = symbolic.l_col_ptrs[j + 1] as usize;
-            let l_col_nnz = l_col_end - l_col_start;
-
-            if l_col_nnz > 0 {
-                // Scale factor is work[j] - but we can't read from GPU without transfer
-                // For static pivoting, we use the value 1.0 and the L values already
-                // contain the multipliers from previous iterations
-                // Actually, we need work[j] as the scale. For now, use 1.0 and note
-                // that a proper implementation needs either:
-                // 1. A fused kernel that reads work[j] on GPU
-                // 2. Or computing scale differently
-
-                // The Gilbert-Peierls algorithm: work[j] is the multiplier
-                // We need a kernel that does: work[row] -= work[j] * L_values[i]
-                // Current axpy kernel takes scale as parameter from CPU
-
-                // For static pivoting without CPU readback, we use an approximate approach:
-                // The L values from symbolic already encode the structure.
-                // This is a limitation that requires a fused kernel for full correctness.
-                let scale = 1.0f32; // Approximation - see note above
-
-                let l_values_offset = l_values_ptr + (l_col_start as u64) * elem_size;
-                let l_indices_offset = l_row_indices_ptr + (l_col_start as u64) * idx_size;
-
-                unsafe {
-                    launch_sparse_axpy_f32(
-                        context,
-                        stream,
-                        device_index,
-                        scale,
-                        l_values_offset,
-                        l_indices_offset,
-                        work_ptr,
-                        l_col_nnz as i32,
-                    )?;
-                }
-            }
-        }
-
-        // ======================================================================
-        // Step 3: Static pivoting - diagonal element is pivot
-        // No row swaps, apply threshold shift if needed
-        // ======================================================================
-        // For true static pivoting without CPU readback, we assume diagonal is acceptable
-        // A production version would use a GPU kernel to check/modify the pivot
-        let inv_pivot = if options.diagonal_shift > 0.0 {
-            1.0 / (1.0 + options.diagonal_shift as f32)
-        } else {
-            1.0f32 // Will be corrected in divide step
-        };
-
-        // ======================================================================
-        // Step 4: Gather U values (upper part) from work and clear those positions
-        // U_values[i] = work[U.row_indices[i]], then work[...] = 0
-        // ======================================================================
-        let u_col_start = symbolic.u_col_ptrs[k] as usize;
-        let u_col_end = symbolic.u_col_ptrs[k + 1] as usize;
-        let u_col_nnz = u_col_end - u_col_start;
-
-        if u_col_nnz > 0 {
-            let u_values_offset = u_values_ptr + (u_col_start as u64) * elem_size;
-            let u_indices_offset = u_row_indices_ptr + (u_col_start as u64) * idx_size;
-
-            unsafe {
-                launch_sparse_gather_clear_f32(
-                    context,
-                    stream,
-                    device_index,
-                    work_ptr,
-                    u_indices_offset,
-                    u_values_offset,
-                    u_col_nnz as i32,
-                )?;
-            }
-        }
-
-        // ======================================================================
-        // Step 5: Divide L values by pivot and gather from work
-        // First gather, then divide by pivot (stored in U[k,k])
-        // ======================================================================
-        let l_col_start = symbolic.l_col_ptrs[k] as usize;
-        let l_col_end = symbolic.l_col_ptrs[k + 1] as usize;
-        let l_col_nnz = l_col_end - l_col_start;
-
-        if l_col_nnz > 0 {
-            let l_values_offset = l_values_ptr + (l_col_start as u64) * elem_size;
-            let l_indices_offset = l_row_indices_ptr + (l_col_start as u64) * idx_size;
-
-            // Gather L values from work
-            unsafe {
-                launch_sparse_gather_clear_f32(
-                    context,
-                    stream,
-                    device_index,
-                    work_ptr,
-                    l_indices_offset,
-                    l_values_offset,
-                    l_col_nnz as i32,
-                )?;
-            }
-
-            // Divide by pivot (using inv_pivot)
-            // Note: For proper implementation, inv_pivot should come from U[k,k]
-            // which was just gathered. This requires reading U[k,k] from GPU.
-            // For static pivoting without readback, we use a default.
-            unsafe {
-                launch_sparse_divide_pivot_f32(
-                    context,
-                    stream,
-                    device_index,
-                    l_values_offset, // Actually modifies l_values, not work
-                    l_indices_offset,
-                    inv_pivot,
-                    l_col_nnz as i32,
-                )?;
-            }
-        }
-
-        // ======================================================================
-        // Step 6: Clear any remaining work entries
-        // The gather_clear already clears, but we may have entries not in L or U
-        // ======================================================================
-        // For Gilbert-Peierls, the work vector entries that were scattered
-        // should all be gathered into L or U, so no additional clear needed
-        // if the symbolic pattern is correct.
-    }
-
-    // Synchronize stream to ensure all operations complete
-    client
-        .stream
-        .synchronize()
-        .map_err(|e| Error::Internal(format!("CUDA stream synchronization failed: {:?}", e)))?;
-
-    Ok(())
-}
-
-/// GPU factorization loop for f64
-#[cfg(feature = "cuda")]
-#[allow(clippy::too_many_arguments)]
-fn run_factorization_f64(
-    client: &CudaClient,
-    n: usize,
-    col_ptrs: &[i64],
-    a_values_gpu: &Tensor<CudaRuntime>,
-    a_row_indices_gpu: &Tensor<CudaRuntime>,
-    l_values_gpu: &Tensor<CudaRuntime>,
-    l_row_indices_gpu: &Tensor<CudaRuntime>,
-    u_values_gpu: &Tensor<CudaRuntime>,
-    u_row_indices_gpu: &Tensor<CudaRuntime>,
-    work_gpu: &Tensor<CudaRuntime>,
-    symbolic: &LuSymbolic,
-    options: &LuOptions,
-) -> Result<()> {
-    let context = &client.context;
-    let stream = &client.stream;
-    let device_index = client.device.index;
-
-    // Base GPU pointers
-    let a_values_ptr = a_values_gpu.ptr();
-    let a_row_indices_ptr = a_row_indices_gpu.ptr();
-    let l_values_ptr = l_values_gpu.ptr();
-    let l_row_indices_ptr = l_row_indices_gpu.ptr();
-    let u_values_ptr = u_values_gpu.ptr();
-    let u_row_indices_ptr = u_row_indices_gpu.ptr();
-    let work_ptr = work_gpu.ptr();
-
-    let elem_size = std::mem::size_of::<f64>() as u64;
-    let idx_size = std::mem::size_of::<i32>() as u64;
-
-    for k in 0..n {
-        // ======================================================================
-        // Step 1: Scatter column k of A into work vector
-        // ======================================================================
-        let a_col_start = col_ptrs[k] as usize;
-        let a_col_end = col_ptrs[k + 1] as usize;
-        let a_col_nnz = a_col_end - a_col_start;
-
-        if a_col_nnz > 0 {
-            let values_offset = a_values_ptr + (a_col_start as u64) * elem_size;
-            let indices_offset = a_row_indices_ptr + (a_col_start as u64) * idx_size;
-
-            unsafe {
-                launch_sparse_scatter_f64(
-                    context,
-                    stream,
-                    device_index,
-                    values_offset,
-                    indices_offset,
-                    work_ptr,
-                    a_col_nnz as i32,
-                )?;
-            }
-        }
-
-        // ======================================================================
-        // Step 2: Sparse triangular solve
-        // ======================================================================
-        for &j in &symbolic.reach[k] {
-            if j >= k {
-                continue;
-            }
-
-            let l_col_start = symbolic.l_col_ptrs[j] as usize;
-            let l_col_end = symbolic.l_col_ptrs[j + 1] as usize;
-            let l_col_nnz = l_col_end - l_col_start;
-
-            if l_col_nnz > 0 {
-                let scale = 1.0f64; // See note in f32 version
-
-                let l_values_offset = l_values_ptr + (l_col_start as u64) * elem_size;
-                let l_indices_offset = l_row_indices_ptr + (l_col_start as u64) * idx_size;
-
-                unsafe {
-                    launch_sparse_axpy_f64(
-                        context,
-                        stream,
-                        device_index,
-                        scale,
-                        l_values_offset,
-                        l_indices_offset,
-                        work_ptr,
-                        l_col_nnz as i32,
-                    )?;
-                }
-            }
-        }
-
-        // ======================================================================
-        // Step 3: Static pivoting
-        // ======================================================================
-        let inv_pivot = if options.diagonal_shift > 0.0 {
-            1.0 / (1.0 + options.diagonal_shift)
-        } else {
-            1.0f64
-        };
-
-        // ======================================================================
-        // Step 4: Gather U values from work
-        // ======================================================================
-        let u_col_start = symbolic.u_col_ptrs[k] as usize;
-        let u_col_end = symbolic.u_col_ptrs[k + 1] as usize;
-        let u_col_nnz = u_col_end - u_col_start;
-
-        if u_col_nnz > 0 {
-            let u_values_offset = u_values_ptr + (u_col_start as u64) * elem_size;
-            let u_indices_offset = u_row_indices_ptr + (u_col_start as u64) * idx_size;
-
-            unsafe {
-                launch_sparse_gather_clear_f64(
-                    context,
-                    stream,
-                    device_index,
-                    work_ptr,
-                    u_indices_offset,
-                    u_values_offset,
-                    u_col_nnz as i32,
-                )?;
-            }
-        }
-
-        // ======================================================================
-        // Step 5: Gather L values and divide by pivot
-        // ======================================================================
-        let l_col_start = symbolic.l_col_ptrs[k] as usize;
-        let l_col_end = symbolic.l_col_ptrs[k + 1] as usize;
-        let l_col_nnz = l_col_end - l_col_start;
-
-        if l_col_nnz > 0 {
-            let l_values_offset = l_values_ptr + (l_col_start as u64) * elem_size;
-            let l_indices_offset = l_row_indices_ptr + (l_col_start as u64) * idx_size;
-
-            unsafe {
-                launch_sparse_gather_clear_f64(
-                    context,
-                    stream,
-                    device_index,
-                    work_ptr,
-                    l_indices_offset,
-                    l_values_offset,
-                    l_col_nnz as i32,
-                )?;
-
-                launch_sparse_divide_pivot_f64(
-                    context,
-                    stream,
-                    device_index,
-                    l_values_offset,
-                    l_indices_offset,
-                    inv_pivot,
-                    l_col_nnz as i32,
-                )?;
-            }
-        }
-    }
-
-    client
-        .stream
-        .synchronize()
-        .map_err(|e| Error::Internal(format!("CUDA stream synchronization failed: {:?}", e)))?;
-
-    Ok(())
 }
 
 /// Sparse LU factorization with simple symbolic structure (CUDA)
 ///
 /// For matrices without pre-computed symbolic structure, falls back to CPU.
-#[cfg(feature = "cuda")]
 pub fn sparse_lu_simple_cuda(
     client: &CudaClient,
     a: &CscData<CudaRuntime>,
@@ -672,7 +328,6 @@ pub fn sparse_lu_simple_cuda(
 ///
 /// Uses GPU-based level-scheduled triangular solve with CSC format.
 /// All computation happens on GPU - only transfer of b at start and x at end.
-#[cfg(feature = "cuda")]
 pub fn sparse_lu_solve_cuda(
     client: &CudaClient,
     factors: &LuFactors<CudaRuntime>,
@@ -697,13 +352,22 @@ pub fn sparse_lu_solve_cuda(
         });
     }
 
-    if b_shape.len() > 1 && b_shape[1] != 1 {
-        return Err(Error::Internal(
-            "Multi-RHS GPU solve not yet implemented".to_string(),
-        ));
+    if b_shape != [n] && b_shape != [n, 1] {
+        return Err(Error::NotImplemented {
+            feature: "sparse LU solve with several right-hand sides on CUDA",
+        });
     }
 
     let dtype = b.dtype();
+    if factors.l.values().dtype() != dtype {
+        return Err(Error::DTypeMismatch {
+            lhs: factors.l.values().dtype(),
+            rhs: dtype,
+        });
+    }
+    if n == 0 {
+        return b.contiguous();
+    }
     if dtype != DType::F32 && dtype != DType::F64 {
         return Err(Error::UnsupportedDType {
             dtype,
@@ -712,6 +376,8 @@ pub fn sparse_lu_solve_cuda(
     }
 
     let device = b.device();
+    let l_values = factors.l.values().contiguous()?;
+    let u_values = factors.u.values().contiguous()?;
     let context = &client.context;
     let stream = &client.stream;
     let device_index = client.device.index;
@@ -739,36 +405,32 @@ pub fn sparse_lu_solve_cuda(
 
     // L structure on GPU (col_ptrs, row_indices as i32)
     let l_col_ptrs_i32: Vec<i32> = l_col_ptrs.iter().map(|&x| x as i32).collect();
-    let l_row_indices_i32: Vec<i32> = l_row_indices.iter().map(|&x| x as i32).collect();
     let l_col_ptrs_gpu =
-        Tensor::<CudaRuntime>::from_slice(&l_col_ptrs_i32, &[l_col_ptrs_i32.len()], &device)?;
-    let l_row_indices_gpu =
-        Tensor::<CudaRuntime>::from_slice(&l_row_indices_i32, &[l_row_indices_i32.len()], &device)?;
+        Tensor::<CudaRuntime>::from_slice(&l_col_ptrs_i32, &[l_col_ptrs_i32.len()], device)?;
+    let l_row_indices_gpu = index_tensor(&l_row_indices, device)?;
 
     // U structure on GPU
     let u_col_ptrs_i32: Vec<i32> = u_col_ptrs.iter().map(|&x| x as i32).collect();
-    let u_row_indices_i32: Vec<i32> = u_row_indices.iter().map(|&x| x as i32).collect();
     let u_col_ptrs_gpu =
-        Tensor::<CudaRuntime>::from_slice(&u_col_ptrs_i32, &[u_col_ptrs_i32.len()], &device)?;
-    let u_row_indices_gpu =
-        Tensor::<CudaRuntime>::from_slice(&u_row_indices_i32, &[u_row_indices_i32.len()], &device)?;
+        Tensor::<CudaRuntime>::from_slice(&u_col_ptrs_i32, &[u_col_ptrs_i32.len()], device)?;
+    let u_row_indices_gpu = index_tensor(&u_row_indices, device)?;
 
     // Level schedule data on GPU
     let l_level_cols_gpu =
-        Tensor::<CudaRuntime>::from_slice(&l_level_cols, &[l_level_cols.len()], &device)?;
+        Tensor::<CudaRuntime>::from_slice(&l_level_cols, &[l_level_cols.len()], device)?;
     let u_level_cols_gpu =
-        Tensor::<CudaRuntime>::from_slice(&u_level_cols, &[u_level_cols.len()], &device)?;
+        Tensor::<CudaRuntime>::from_slice(&u_level_cols, &[u_level_cols.len()], device)?;
 
     // Row permutation on GPU
     let row_perm_i32: Vec<i32> = factors.row_perm.iter().map(|&x| x as i32).collect();
     let row_perm_gpu =
-        Tensor::<CudaRuntime>::from_slice(&row_perm_i32, &[row_perm_i32.len()], &device)?;
+        Tensor::<CudaRuntime>::from_slice(&row_perm_i32, &[row_perm_i32.len()], device)?;
 
     // Diagonal pointer arrays for L and U
     let l_diag_ptr_gpu: Tensor<CudaRuntime> =
-        Tensor::<CudaRuntime>::zeros(&[n], DType::I32, &device)?;
+        Tensor::<CudaRuntime>::zeros(&[n], DType::I32, device)?;
     let u_diag_ptr_gpu: Tensor<CudaRuntime> =
-        Tensor::<CudaRuntime>::zeros(&[n], DType::I32, &device)?;
+        Tensor::<CudaRuntime>::zeros(&[n], DType::I32, device)?;
 
     // Find diagonal indices on GPU
     unsafe {
@@ -798,7 +460,8 @@ pub fn sparse_lu_solve_cuda(
     // ==========================================================================
 
     // y = P * b (apply permutation)
-    let y_gpu: Tensor<CudaRuntime> = Tensor::<CudaRuntime>::zeros(&[n], dtype, &device)?;
+    let y_gpu: Tensor<CudaRuntime> = Tensor::<CudaRuntime>::zeros(b_shape, dtype, device)?;
+    let b = b.contiguous()?;
 
     match dtype {
         DType::F32 => unsafe {
@@ -853,7 +516,7 @@ pub fn sparse_lu_solve_cuda(
                     level_size,
                     l_col_ptrs_gpu.ptr(),
                     l_row_indices_gpu.ptr(),
-                    factors.l.values().ptr(),
+                    l_values.ptr(),
                     l_diag_ptr_gpu.ptr(),
                     y_gpu.ptr(),
                     n as i32,
@@ -869,7 +532,7 @@ pub fn sparse_lu_solve_cuda(
                     level_size,
                     l_col_ptrs_gpu.ptr(),
                     l_row_indices_gpu.ptr(),
-                    factors.l.values().ptr(),
+                    l_values.ptr(),
                     l_diag_ptr_gpu.ptr(),
                     y_gpu.ptr(),
                     n as i32,
@@ -907,7 +570,7 @@ pub fn sparse_lu_solve_cuda(
                     level_size,
                     u_col_ptrs_gpu.ptr(),
                     u_row_indices_gpu.ptr(),
-                    factors.u.values().ptr(),
+                    u_values.ptr(),
                     u_diag_ptr_gpu.ptr(),
                     y_gpu.ptr(),
                     n as i32,
@@ -922,7 +585,7 @@ pub fn sparse_lu_solve_cuda(
                     level_size,
                     u_col_ptrs_gpu.ptr(),
                     u_row_indices_gpu.ptr(),
-                    factors.u.values().ptr(),
+                    u_values.ptr(),
                     u_diag_ptr_gpu.ptr(),
                     y_gpu.ptr(),
                     n as i32,

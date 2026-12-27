@@ -1,11 +1,11 @@
 //! CPU implementation of sparse LU factorization
 //!
-//! Gilbert-Peierls left-looking algorithm with partial pivoting.
+//! Gilbert-Peierls left-looking algorithm with threshold partial pivoting.
 
 use crate::algorithm::sparse_linalg::lu::types::{
-    LuFactors, LuMetrics, LuOptions, LuSymbolic, LuSymbolicSimple, LuWorkspace,
+    LuFactors, LuMetrics, LuOptions, LuSymbolic, LuWorkspace,
 };
-use crate::algorithm::sparse_linalg::traits::validate_square_sparse;
+use crate::algorithm::sparse_linalg::traits::{validate_compressed, validate_square_sparse};
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::runtime::Runtime;
@@ -31,62 +31,16 @@ pub fn sparse_lu_cpu_with_metrics<R: Runtime<DType = DType>>(
     symbolic: &LuSymbolic,
     options: &LuOptions,
 ) -> Result<(LuFactors<R>, LuMetrics)> {
-    let n = validate_square_sparse(a.shape)?;
-    let dtype = a.values().dtype();
-
-    if n != symbolic.n {
-        return Err(Error::ShapeMismatch {
-            expected: vec![symbolic.n, symbolic.n],
-            got: vec![n, n],
-        });
-    }
-
-    // Extract CSC components
-    let col_ptrs: Vec<i64> = a.col_ptrs().to_vec();
-    let row_indices: Vec<i64> = a.row_indices().to_vec();
-    let values: Vec<f64> = extract_values_f64(a)?;
-
-    // Run factorization
-    let result = gilbert_peierls_lu(n, &col_ptrs, &row_indices, &values, symbolic, options)?;
-
-    // Create output tensors
-    let device = a.values().device();
-    let (l, u) = create_lu_tensors::<R>(
-        n,
-        &result.l_col_ptrs,
-        &result.l_row_indices,
-        &result.l_values,
-        &result.u_col_ptrs,
-        &result.u_row_indices,
-        &result.u_values,
-        dtype,
-        device,
-    )?;
-
-    let factors = LuFactors {
-        l,
-        u,
-        row_perm: result.row_perm,
-        row_perm_inv: result.row_perm_inv,
-    };
-
-    let metrics = LuMetrics {
-        original_nnz: values.len(),
-        l_nnz: result.l_values.len(),
-        u_nnz: result.u_values.len(),
-        fill_ratio: (result.l_values.len() + result.u_values.len()) as f64 / values.len() as f64,
-        small_pivots: result.small_pivots,
-        row_swaps: result.row_swaps,
-        pivot_growth: result.pivot_growth,
-    };
-
-    Ok((factors, metrics))
+    let mut workspace = LuWorkspace::new(symbolic.n, symbolic);
+    sparse_lu_cpu_with_workspace_and_metrics(a, symbolic, options, &mut workspace)
 }
 
 /// Sparse LU factorization with workspace reuse (CPU)
 ///
-/// This is the allocation-free variant for repeated factorizations with the same
-/// sparsity pattern. Ideal for Newton iterations in ODE/DAE solvers.
+/// Reuses its buffers over repeated factorizations with a similar sparsity
+/// pattern, as in the Newton iterations of ODE/DAE solvers. Fill-in is found
+/// while factorizing because it depends on the pivots, so `symbolic` only sets
+/// the dimension and the first size of the buffers.
 ///
 /// # Arguments
 ///
@@ -120,8 +74,6 @@ pub fn sparse_lu_cpu_with_workspace_and_metrics<R: Runtime<DType = DType>>(
     workspace: &mut LuWorkspace,
 ) -> Result<(LuFactors<R>, LuMetrics)> {
     let n = validate_square_sparse(a.shape)?;
-    let dtype = a.values().dtype();
-
     if n != symbolic.n {
         return Err(Error::ShapeMismatch {
             expected: vec![symbolic.n, symbolic.n],
@@ -137,27 +89,21 @@ pub fn sparse_lu_cpu_with_workspace_and_metrics<R: Runtime<DType = DType>>(
         )));
     }
 
-    // Clear workspace for reuse
-    workspace.clear();
+    factorize(a, options, workspace)
+}
 
-    // Extract CSC components
+/// Factorize with checked arguments and put the factors on the matrix's device
+fn factorize<R: Runtime<DType = DType>>(
+    a: &CscData<R>,
+    options: &LuOptions,
+    workspace: &mut LuWorkspace,
+) -> Result<(LuFactors<R>, LuMetrics)> {
+    let n = a.shape[0];
     let col_ptrs: Vec<i64> = a.col_ptrs().to_vec();
     let row_indices: Vec<i64> = a.row_indices().to_vec();
     let values: Vec<f64> = extract_values_f64(a)?;
+    let result = gilbert_peierls_lu(n, &col_ptrs, &row_indices, &values, options, workspace)?;
 
-    // Run factorization with workspace
-    let result = gilbert_peierls_lu_with_workspace(
-        n,
-        &col_ptrs,
-        &row_indices,
-        &values,
-        symbolic,
-        options,
-        workspace,
-    )?;
-
-    // Create output tensors
-    let device = a.values().device();
     let (l, u) = create_lu_tensors::<R>(
         n,
         &result.l_col_ptrs,
@@ -166,199 +112,112 @@ pub fn sparse_lu_cpu_with_workspace_and_metrics<R: Runtime<DType = DType>>(
         &result.u_col_ptrs,
         &result.u_row_indices,
         &result.u_values,
-        dtype,
-        device,
+        a.values().dtype(),
+        a.values().device(),
     )?;
-
     let factors = LuFactors {
         l,
         u,
         row_perm: result.row_perm,
         row_perm_inv: result.row_perm_inv,
     };
-
+    let factored = result.l_values.len() + result.u_values.len();
     let metrics = LuMetrics {
         original_nnz: values.len(),
         l_nnz: result.l_values.len(),
         u_nnz: result.u_values.len(),
-        fill_ratio: (result.l_values.len() + result.u_values.len()) as f64 / values.len() as f64,
+        fill_ratio: factored as f64 / values.len().max(1) as f64,
         small_pivots: result.small_pivots,
         row_swaps: result.row_swaps,
         pivot_growth: result.pivot_growth,
     };
-
     Ok((factors, metrics))
 }
 
-/// Sparse LU factorization with simple symbolic structure (CPU)
+/// Sparse LU factorization without a symbolic analysis (CPU)
 ///
-/// This version doesn't require full symbolic analysis from solvr.
-/// Fill-in is discovered dynamically, which is less efficient.
+/// Gives the same factors as [`sparse_lu_cpu`]; the buffers start from a size
+/// guessed from the matrix.
 pub fn sparse_lu_simple_cpu<R: Runtime<DType = DType>>(
     a: &CscData<R>,
     options: &LuOptions,
 ) -> Result<LuFactors<R>> {
     let n = validate_square_sparse(a.shape)?;
-    let dtype = a.values().dtype();
-
-    // Extract CSC components
-    let col_ptrs: Vec<i64> = a.col_ptrs().to_vec();
-    let row_indices: Vec<i64> = a.row_indices().to_vec();
-    let values: Vec<f64> = extract_values_f64(a)?;
-
-    // Create simple symbolic structure
-    let simple = LuSymbolicSimple::from_pattern(&col_ptrs, &row_indices, n);
-
-    // Run factorization with dynamic fill discovery
-    let result = gilbert_peierls_lu_simple(n, &col_ptrs, &row_indices, &values, &simple, options)?;
-
-    // Create output tensors
-    let device = a.values().device();
-    let (l, u) = create_lu_tensors::<R>(
-        n,
-        &result.l_col_ptrs,
-        &result.l_row_indices,
-        &result.l_values,
-        &result.u_col_ptrs,
-        &result.u_row_indices,
-        &result.u_values,
-        dtype,
-        device,
-    )?;
-
-    Ok(LuFactors {
-        l,
-        u,
-        row_perm: result.row_perm,
-        row_perm_inv: result.row_perm_inv,
-    })
+    let mut workspace = LuWorkspace::new_simple(n, a.values().numel());
+    Ok(factorize(a, options, &mut workspace)?.0)
 }
 
 /// Solve Ax = b using precomputed LU factors (CPU)
 ///
-/// Solves by: x = U⁻¹ L⁻¹ P b
+/// Solves by: x = U⁻¹ L⁻¹ P b. `b` is a vector `[n]` or a matrix `[n, nrhs]`
+/// with one right-hand side per column, and x has the shape of `b`.
 pub fn sparse_lu_solve_cpu<R: Runtime<DType = DType>>(
     factors: &LuFactors<R>,
     b: &Tensor<R>,
 ) -> Result<Tensor<R>> {
     let n = factors.row_perm.len();
-    let b_shape = b.shape();
-
-    if b_shape.is_empty() || b_shape[0] != n {
+    let (rows, nrhs) = match *b.shape() {
+        [rows] => (rows, 1),
+        [rows, nrhs] => (rows, nrhs),
+        _ => (usize::MAX, 0),
+    };
+    if rows != n {
         return Err(Error::ShapeMismatch {
             expected: vec![n],
-            got: b_shape.to_vec(),
+            got: b.shape().to_vec(),
         });
     }
 
-    let nrhs = if b_shape.len() == 1 { 1 } else { b_shape[1] };
-    let dtype = b.dtype();
-
-    // Extract L and U components
     let l_col_ptrs: Vec<i64> = factors.l.col_ptrs().to_vec();
     let l_row_indices: Vec<i64> = factors.l.row_indices().to_vec();
     let l_values: Vec<f64> = extract_values_f64_tensor(factors.l.values())?;
-
     let u_col_ptrs: Vec<i64> = factors.u.col_ptrs().to_vec();
     let u_row_indices: Vec<i64> = factors.u.row_indices().to_vec();
     let u_values: Vec<f64> = extract_values_f64_tensor(factors.u.values())?;
 
-    // Extract b
-    let b_vec: Vec<f64> = extract_values_f64_tensor(b)?;
+    let diagonal = (0..n)
+        .map(|j| {
+            (u_col_ptrs[j] as usize..u_col_ptrs[j + 1] as usize)
+                .find(|&slot| u_row_indices[slot] as usize == j)
+                .map(|slot| u_values[slot])
+                .filter(|&value| value != 0.0)
+                .ok_or_else(|| Error::Internal(format!("Zero diagonal in U at column {}", j)))
+        })
+        .collect::<Result<Vec<f64>>>()?;
 
-    // Solve for each right-hand side
-    let mut x_vec = vec![0.0f64; n * nrhs];
-
+    let b_values: Vec<f64> = extract_values_f64_tensor(b)?;
+    let mut x_values = vec![0.0f64; n * nrhs];
+    let mut z = vec![0.0f64; n];
     for rhs in 0..nrhs {
-        let b_col = &b_vec[rhs * n..(rhs + 1) * n];
-        let x_col = &mut x_vec[rhs * n..(rhs + 1) * n];
-
-        // Apply permutation: y = P * b
-        let mut y = vec![0.0f64; n];
-        for i in 0..n {
-            y[i] = b_col[factors.row_perm[i]];
+        for (entry, &row) in z.iter_mut().zip(&factors.row_perm) {
+            *entry = b_values[row * nrhs + rhs];
         }
-
-        // Forward substitution: L * z = y (L is unit lower triangular)
-        let mut z = y;
+        // L has ones on its diagonal, which are not stored
         for j in 0..n {
-            let col_start = l_col_ptrs[j] as usize;
-            let col_end = l_col_ptrs[j + 1] as usize;
-
             let z_j = z[j];
-            for idx in col_start..col_end {
-                let i = l_row_indices[idx] as usize;
-                z[i] -= l_values[idx] * z_j;
+            for slot in l_col_ptrs[j] as usize..l_col_ptrs[j + 1] as usize {
+                z[l_row_indices[slot] as usize] -= l_values[slot] * z_j;
             }
         }
-
-        // Backward substitution: U * x = z (CSC format)
-        // For each column j from right to left:
-        //   1. x[j] = z[j] / U[j,j]
-        //   2. Update z[i] -= U[i,j] * x[j] for i < j
         for j in (0..n).rev() {
-            let col_start = u_col_ptrs[j] as usize;
-            let col_end = u_col_ptrs[j + 1] as usize;
-
-            // Find diagonal element and compute x[j]
-            let mut diag_val = 0.0;
-            let mut diag_found = false;
-
-            for idx in col_start..col_end {
-                let i = u_row_indices[idx] as usize;
-                if i == j {
-                    diag_val = u_values[idx];
-                    diag_found = true;
-                    break;
-                }
-            }
-
-            if !diag_found || diag_val.abs() < 1e-15 {
-                return Err(Error::Internal(format!(
-                    "Zero diagonal in U at column {}",
-                    j
-                )));
-            }
-
-            x_col[j] = z[j] / diag_val;
-
-            // Update z[i] for i < j
-            for idx in col_start..col_end {
-                let i = u_row_indices[idx] as usize;
-                if i < j {
-                    z[i] -= u_values[idx] * x_col[j];
+            let x_j = z[j] / diagonal[j];
+            x_values[j * nrhs + rhs] = x_j;
+            for slot in u_col_ptrs[j] as usize..u_col_ptrs[j + 1] as usize {
+                let row = u_row_indices[slot] as usize;
+                if row < j {
+                    z[row] -= u_values[slot] * x_j;
                 }
             }
         }
     }
 
-    // Create output tensor
-    let device = b.device();
-    let x_tensor = match dtype {
+    match b.dtype() {
         DType::F32 => {
-            let x_f32: Vec<f32> = x_vec.iter().map(|&x| x as f32).collect();
-            if nrhs == 1 {
-                Tensor::<R>::from_slice(&x_f32, &[n], device)?
-            } else {
-                Tensor::<R>::from_slice(&x_f32, &[n, nrhs], device)?
-            }
+            let x: Vec<f32> = x_values.iter().map(|&x| x as f32).collect();
+            Tensor::<R>::from_slice(&x, b.shape(), b.device())
         }
-        DType::F64 => {
-            if nrhs == 1 {
-                Tensor::<R>::from_slice(&x_vec, &[n], device)?
-            } else {
-                Tensor::<R>::from_slice(&x_vec, &[n, nrhs], device)?
-            }
-        }
-        _ => {
-            return Err(Error::UnsupportedDType {
-                dtype,
-                op: "sparse_lu_solve",
-            });
-        }
-    };
-
-    Ok(x_tensor)
+        _ => Tensor::<R>::from_slice(&x_values, b.shape(), b.device()),
+    }
 }
 
 // ============================================================================
@@ -380,475 +239,183 @@ struct LuNumericResult {
     pivot_growth: f64,
 }
 
-/// Gilbert-Peierls LU with full symbolic information
+/// Marks a row that has not been chosen as a pivot yet
+const UNPIVOTED: usize = usize::MAX;
+
+/// Gilbert-Peierls LU: every column is a sparse triangular solve with the
+/// columns of L found so far, then a pivot is chosen among the rows left.
+///
+/// Rows keep their original numbers until the end, so choosing a pivot moves
+/// nothing. The columns that reach column `k` depend on the pivots chosen, so
+/// they are found here by a search through L rather than taken from a symbolic
+/// analysis made before any pivot was known.
 fn gilbert_peierls_lu(
     n: usize,
     col_ptrs: &[i64],
     row_indices: &[i64],
     values: &[f64],
-    symbolic: &LuSymbolic,
-    options: &LuOptions,
-) -> Result<LuNumericResult> {
-    // Allocate work vector and permutation
-    let mut work = vec![0.0f64; n];
-    let mut row_perm: Vec<usize> = (0..n).collect();
-    let mut row_perm_inv: Vec<usize> = (0..n).collect();
-
-    // Storage for L and U factors (will grow with fill-in)
-    let mut l_col_ptrs = vec![0i64; n + 1];
-    let mut l_row_indices = Vec::with_capacity(symbolic.l_nnz());
-    let mut l_values = Vec::with_capacity(symbolic.l_nnz());
-
-    let mut u_col_ptrs = vec![0i64; n + 1];
-    let mut u_row_indices = Vec::with_capacity(symbolic.u_nnz());
-    let mut u_values = Vec::with_capacity(symbolic.u_nnz());
-
-    // Track metrics
-    let mut small_pivots = 0usize;
-    let mut row_swaps = 0usize;
-    let max_a = values.iter().map(|v| v.abs()).fold(0.0, f64::max);
-    let mut max_u_diag = 0.0f64;
-
-    // Process columns in post-order (or just sequential if not available)
-    for k in 0..n {
-        // Step 1: Scatter column k of A into work vector
-        let a_col_start = col_ptrs[k] as usize;
-        let a_col_end = col_ptrs[k + 1] as usize;
-
-        kernels::scatter_column(
-            &values[a_col_start..a_col_end],
-            &row_indices[a_col_start..a_col_end],
-            &mut work,
-        );
-
-        // Step 2: Sparse triangular solve using reach information
-        // For each j in reach(k), solve L[j,j] * x[j] = b[j] - sum(L[i,j] * x[i])
-        for &j in &symbolic.reach[k] {
-            if j >= k {
-                continue;
-            }
-
-            let l_col_start = l_col_ptrs[j] as usize;
-            let l_col_end = l_col_ptrs[j + 1] as usize;
-
-            // x[j] is already in work[j] from previous iterations
-            let x_j = work[row_perm_inv[j]];
-
-            // Update: work[i] -= L[i,j] * x[j] for i > j
-            kernels::sparse_axpy(
-                x_j,
-                &l_values[l_col_start..l_col_end],
-                &l_row_indices[l_col_start..l_col_end],
-                &mut work,
-            );
-        }
-
-        // Step 3: Find pivot (partial pivoting)
-        let (pivot_row, pivot_abs) = kernels::find_pivot(&work, k, n);
-
-        // Check pivot
-        if pivot_abs < options.pivot_threshold {
-            if options.diagonal_shift > 0.0 {
-                work[pivot_row] = options.diagonal_shift.copysign(work[pivot_row]);
-                small_pivots += 1;
-            } else if options.check_zeros {
-                return Err(Error::Internal(format!(
-                    "Zero pivot at column {} (value: {})",
-                    k, pivot_abs
-                )));
-            }
-        }
-
-        // Step 4: Swap rows if needed
-        if pivot_row != k {
-            kernels::swap_rows(&mut work, &mut row_perm, k, pivot_row);
-
-            // Update inverse permutation
-            row_perm_inv[row_perm[k]] = k;
-            row_perm_inv[row_perm[pivot_row]] = pivot_row;
-
-            row_swaps += 1;
-        }
-
-        let pivot = work[k];
-        max_u_diag = max_u_diag.max(pivot.abs());
-
-        // Step 5: Store column k of L and U
-
-        // U[0:k+1, k] - upper triangular part (includes diagonal)
-        for i in 0..=k {
-            let val = work[i];
-            if val.abs() > 1e-15 {
-                u_row_indices.push(i as i64);
-                u_values.push(val);
-            }
-        }
-        u_col_ptrs[k + 1] = u_row_indices.len() as i64;
-
-        // L[k+1:n, k] = work[k+1:n] / pivot - lower triangular part
-        let inv_pivot = 1.0 / pivot;
-        for i in (k + 1)..n {
-            let val = work[i] * inv_pivot;
-            if val.abs() > 1e-15 {
-                l_row_indices.push(i as i64);
-                l_values.push(val);
-            }
-        }
-        l_col_ptrs[k + 1] = l_row_indices.len() as i64;
-
-        // Clear work vector for next iteration
-        for i in 0..n {
-            work[i] = 0.0;
-        }
-    }
-
-    let pivot_growth = if max_a > 0.0 { max_u_diag / max_a } else { 1.0 };
-
-    Ok(LuNumericResult {
-        l_col_ptrs,
-        l_row_indices,
-        l_values,
-        u_col_ptrs,
-        u_row_indices,
-        u_values,
-        row_perm,
-        row_perm_inv,
-        small_pivots,
-        row_swaps,
-        pivot_growth,
-    })
-}
-
-/// Gilbert-Peierls LU with workspace reuse (no allocations)
-fn gilbert_peierls_lu_with_workspace(
-    n: usize,
-    col_ptrs: &[i64],
-    row_indices: &[i64],
-    values: &[f64],
-    symbolic: &LuSymbolic,
     options: &LuOptions,
     workspace: &mut LuWorkspace,
 ) -> Result<LuNumericResult> {
-    // Use workspace buffers (already cleared by caller)
-    let work = &mut workspace.work;
-    let row_perm = &mut workspace.row_perm;
-    let row_perm_inv = &mut workspace.row_perm_inv;
+    validate_compressed(n, n, col_ptrs, row_indices, values.len())?;
+    workspace.clear();
+    let LuWorkspace {
+        work,
+        row_perm,
+        row_perm_inv: position,
+        visited,
+        reach_stack: reach,
+        l_values_buffer: l_values,
+        l_row_indices_buffer: l_rows,
+        u_values_buffer: u_values,
+        u_row_indices_buffer: u_rows,
+        ..
+    } = workspace;
+    position.fill(UNPIVOTED);
 
-    // Storage for L and U factors - use workspace buffers
     let mut l_col_ptrs = vec![0i64; n + 1];
-    workspace.l_row_indices_buffer.clear();
-    workspace.l_values_buffer.clear();
-
     let mut u_col_ptrs = vec![0i64; n + 1];
-    workspace.u_row_indices_buffer.clear();
-    workspace.u_values_buffer.clear();
+    let mut path: Vec<(usize, usize)> = Vec::with_capacity(n);
+    let mut column: Vec<(i64, f64)> = Vec::new();
+    let mut first_free = 0;
 
-    // Track metrics
     let mut small_pivots = 0usize;
     let mut row_swaps = 0usize;
     let max_a = values.iter().map(|v| v.abs()).fold(0.0, f64::max);
     let mut max_u_diag = 0.0f64;
 
-    // Process columns
     for k in 0..n {
-        // Step 1: Scatter column k of A into work vector
-        let a_col_start = col_ptrs[k] as usize;
-        let a_col_end = col_ptrs[k + 1] as usize;
+        let entries = col_ptrs[k] as usize..col_ptrs[k + 1] as usize;
 
-        kernels::scatter_column(
-            &values[a_col_start..a_col_end],
-            &row_indices[a_col_start..a_col_end],
-            work,
-        );
-
-        // Step 2: Sparse triangular solve using reach information
-        for &j in &symbolic.reach[k] {
-            if j >= k {
+        // The rows column k can touch, each after the rows it updates
+        reach.clear();
+        for &row in &row_indices[entries.clone()] {
+            let row = row as usize;
+            if visited[row] {
                 continue;
             }
-
-            let l_col_start = l_col_ptrs[j] as usize;
-            let l_col_end = l_col_ptrs[j + 1] as usize;
-
-            let x_j = work[row_perm_inv[j]];
-
-            kernels::sparse_axpy(
-                x_j,
-                &workspace.l_values_buffer[l_col_start..l_col_end],
-                &workspace.l_row_indices_buffer[l_col_start..l_col_end],
-                work,
-            );
+            visited[row] = true;
+            path.push((row, 0));
+            while let Some((at, next)) = path.last_mut() {
+                let children = match position[*at] {
+                    UNPIVOTED => &[][..],
+                    j => &l_rows[l_col_ptrs[j] as usize..l_col_ptrs[j + 1] as usize],
+                };
+                if let Some(&child) = children.get(*next) {
+                    *next += 1;
+                    let child = child as usize;
+                    if !visited[child] {
+                        visited[child] = true;
+                        path.push((child, 0));
+                    }
+                } else {
+                    reach.push(*at);
+                    path.pop();
+                }
+            }
         }
 
-        // Step 3: Find pivot (partial pivoting)
-        let (pivot_row, pivot_abs) = kernels::find_pivot(work, k, n);
+        // Repeated entries of a column add up
+        for (&row, &value) in row_indices[entries.clone()].iter().zip(&values[entries]) {
+            work[row as usize] += value;
+        }
+        for &row in reach.iter().rev() {
+            let j = position[row];
+            if j != UNPIVOTED && work[row] != 0.0 {
+                let span = l_col_ptrs[j] as usize..l_col_ptrs[j + 1] as usize;
+                kernels::sparse_axpy(work[row], &l_values[span.clone()], &l_rows[span], work);
+            }
+        }
 
-        // Check pivot
-        if pivot_abs < options.pivot_threshold {
-            if options.diagonal_shift > 0.0 {
-                work[pivot_row] = options.diagonal_shift.copysign(work[pivot_row]);
+        // The largest remaining entry, or the diagonal one when it is large enough
+        let mut pivot_row = UNPIVOTED;
+        let mut largest = 0.0f64;
+        for &row in reach.iter() {
+            if position[row] == UNPIVOTED && work[row].abs() > largest {
+                largest = work[row].abs();
+                pivot_row = row;
+            }
+        }
+        if position[k] == UNPIVOTED && work[k].abs() >= options.pivot_tolerance * largest {
+            pivot_row = k;
+        }
+        if pivot_row == UNPIVOTED {
+            while position[first_free] != UNPIVOTED {
+                first_free += 1;
+            }
+            pivot_row = first_free;
+        }
+
+        let mut pivot = work[pivot_row];
+        if pivot.is_nan() || pivot.abs() < options.pivot_threshold {
+            if options.diagonal_shift > 0.0 && !pivot.is_nan() {
+                pivot = options.diagonal_shift.copysign(pivot);
                 small_pivots += 1;
             } else if options.check_zeros {
                 return Err(Error::Internal(format!(
                     "Zero pivot at column {} (value: {})",
-                    k, pivot_abs
+                    k, pivot
                 )));
             }
         }
-
-        // Step 4: Swap rows if needed
-        if pivot_row != k {
-            kernels::swap_rows(work, row_perm, k, pivot_row);
-            row_perm_inv[row_perm[k]] = k;
-            row_perm_inv[row_perm[pivot_row]] = pivot_row;
-            row_swaps += 1;
-        }
-
-        let pivot = work[k];
         max_u_diag = max_u_diag.max(pivot.abs());
+        row_swaps += usize::from(pivot_row != k);
 
-        // Step 5: Store column k of L and U (into workspace buffers)
-
-        // U[0:k+1, k]
-        for i in 0..=k {
-            let val = work[i];
-            if val.abs() > 1e-15 {
-                workspace.u_row_indices_buffer.push(i as i64);
-                workspace.u_values_buffer.push(val);
-            }
-        }
-        u_col_ptrs[k + 1] = workspace.u_row_indices_buffer.len() as i64;
-
-        // L[k+1:n, k]
-        let inv_pivot = 1.0 / pivot;
-        for i in (k + 1)..n {
-            let val = work[i] * inv_pivot;
-            if val.abs() > 1e-15 {
-                workspace.l_row_indices_buffer.push(i as i64);
-                workspace.l_values_buffer.push(val);
-            }
-        }
-        l_col_ptrs[k + 1] = workspace.l_row_indices_buffer.len() as i64;
-
-        // Clear work vector for next iteration
-        for i in 0..n {
-            work[i] = 0.0;
-        }
-    }
-
-    let pivot_growth = if max_a > 0.0 { max_u_diag / max_a } else { 1.0 };
-
-    // Clone results from workspace (we need to return owned data)
-    Ok(LuNumericResult {
-        l_col_ptrs,
-        l_row_indices: workspace.l_row_indices_buffer.clone(),
-        l_values: workspace.l_values_buffer.clone(),
-        u_col_ptrs,
-        u_row_indices: workspace.u_row_indices_buffer.clone(),
-        u_values: workspace.u_values_buffer.clone(),
-        row_perm: row_perm.clone(),
-        row_perm_inv: row_perm_inv.clone(),
-        small_pivots,
-        row_swaps,
-        pivot_growth,
-    })
-}
-
-/// Gilbert-Peierls LU with simple symbolic structure (dynamic fill discovery)
-fn gilbert_peierls_lu_simple(
-    n: usize,
-    col_ptrs: &[i64],
-    row_indices: &[i64],
-    values: &[f64],
-    _simple: &LuSymbolicSimple,
-    options: &LuOptions,
-) -> Result<LuNumericResult> {
-    // For simple version, we compute reach dynamically using DFS
-    // This is less efficient but works without solvr's symbolic analysis
-
-    // Allocate work vector and permutation
-    let mut work = vec![0.0f64; n];
-    let mut row_perm: Vec<usize> = (0..n).collect();
-    let mut row_perm_inv: Vec<usize> = (0..n).collect();
-
-    // Build adjacency structure for reach computation
-    let mut adj: Vec<Vec<usize>> = vec![vec![]; n];
-    for col in 0..n {
-        let start = col_ptrs[col] as usize;
-        let end = col_ptrs[col + 1] as usize;
-        for idx in start..end {
-            let row = row_indices[idx] as usize;
-            if row != col {
-                adj[col].push(row);
-            }
-        }
-    }
-
-    // Storage for L and U factors
-    let mut l_col_ptrs = vec![0i64; n + 1];
-    let mut l_row_indices = Vec::new();
-    let mut l_values = Vec::new();
-
-    let mut u_col_ptrs = vec![0i64; n + 1];
-    let mut u_row_indices = Vec::new();
-    let mut u_values = Vec::new();
-
-    // Track L column structure for reach computation
-    let mut l_adj: Vec<Vec<usize>> = vec![vec![]; n];
-
-    // Track metrics
-    let mut small_pivots = 0usize;
-    let mut row_swaps = 0usize;
-    let max_a = values.iter().map(|v| v.abs()).fold(0.0, f64::max);
-    let mut max_u_diag = 0.0f64;
-
-    // Workspace for DFS
-    let mut visited = vec![false; n];
-    let mut reach_stack = Vec::with_capacity(n);
-
-    for k in 0..n {
-        // Step 1: Scatter column k of A into work vector
-        let a_col_start = col_ptrs[k] as usize;
-        let a_col_end = col_ptrs[k + 1] as usize;
-
-        kernels::scatter_column(
-            &values[a_col_start..a_col_end],
-            &row_indices[a_col_start..a_col_end],
-            &mut work,
-        );
-
-        // Step 2: Compute reach(k) using DFS on L structure
-        // reach(k) = all j < k such that L[k, j] might be nonzero
-        reach_stack.clear();
-        for idx in a_col_start..a_col_end {
-            let row = row_indices[idx] as usize;
-            if row < k && !visited[row] {
-                dfs_reach(row, k, &l_adj, &mut visited, &mut reach_stack);
-            }
-        }
-
-        // Sort reach in topological order (just by index for now)
-        reach_stack.sort_unstable();
-
-        // Step 2b: Sparse triangular solve using computed reach
-        for &j in &reach_stack {
-            let l_col_start = l_col_ptrs[j] as usize;
-            let l_col_end = l_col_ptrs[j + 1] as usize;
-
-            let x_j = work[j];
-
-            kernels::sparse_axpy(
-                x_j,
-                &l_values[l_col_start..l_col_end],
-                &l_row_indices[l_col_start..l_col_end],
-                &mut work,
-            );
-        }
-
-        // Clear visited flags
-        for &j in &reach_stack {
-            visited[j] = false;
-        }
-        for idx in a_col_start..a_col_end {
-            let row = row_indices[idx] as usize;
+        column.clear();
+        for &row in reach.iter() {
+            let value = std::mem::take(&mut work[row]);
             visited[row] = false;
-        }
-
-        // Step 3: Find pivot
-        let (pivot_row, pivot_abs) = kernels::find_pivot(&work, k, n);
-
-        if pivot_abs < options.pivot_threshold {
-            if options.diagonal_shift > 0.0 {
-                work[pivot_row] = options.diagonal_shift.copysign(work[pivot_row]);
-                small_pivots += 1;
-            } else if options.check_zeros {
-                return Err(Error::Internal(format!(
-                    "Zero pivot at column {} (value: {})",
-                    k, pivot_abs
-                )));
+            if value == 0.0 || row == pivot_row {
+                continue;
+            }
+            if position[row] != UNPIVOTED {
+                column.push((position[row] as i64, value));
+            } else if pivot != 0.0 {
+                l_rows.push(row as i64);
+                l_values.push(value / pivot);
             }
         }
+        position[pivot_row] = k;
+        row_perm[k] = pivot_row;
+        l_col_ptrs[k + 1] = l_rows.len() as i64;
 
-        // Step 4: Swap rows if needed
-        if pivot_row != k {
-            kernels::swap_rows(&mut work, &mut row_perm, k, pivot_row);
-            row_perm_inv[row_perm[k]] = k;
-            row_perm_inv[row_perm[pivot_row]] = pivot_row;
-            row_swaps += 1;
-        }
-
-        let pivot = work[k];
-        max_u_diag = max_u_diag.max(pivot.abs());
-
-        // Step 5: Store column k of L and U
-
-        // U[0:k+1, k]
-        for i in 0..=k {
-            let val = work[i];
-            if val.abs() > 1e-15 {
-                u_row_indices.push(i as i64);
-                u_values.push(val);
-            }
-        }
-        u_col_ptrs[k + 1] = u_row_indices.len() as i64;
-
-        // L[k+1:n, k] = work[k+1:n] / pivot
-        let inv_pivot = 1.0 / pivot;
-        for i in (k + 1)..n {
-            let val = work[i] * inv_pivot;
-            if val.abs() > 1e-15 {
-                l_row_indices.push(i as i64);
-                l_values.push(val);
-                l_adj[k].push(i); // Track for reach computation
-            }
-        }
-        l_col_ptrs[k + 1] = l_row_indices.len() as i64;
-
-        // Clear work vector
-        for i in 0..n {
-            work[i] = 0.0;
-        }
+        column.sort_unstable_by_key(|&(row, _)| row);
+        column.push((k as i64, pivot));
+        u_rows.extend(column.iter().map(|&(row, _)| row));
+        u_values.extend(column.iter().map(|&(_, value)| value));
+        u_col_ptrs[k + 1] = u_rows.len() as i64;
     }
 
-    let pivot_growth = if max_a > 0.0 { max_u_diag / max_a } else { 1.0 };
+    // Number the rows of L by the order their pivots were chosen in
+    for k in 0..n {
+        let span = l_col_ptrs[k] as usize..l_col_ptrs[k + 1] as usize;
+        column.clear();
+        column.extend(
+            l_rows[span.clone()]
+                .iter()
+                .zip(&l_values[span.clone()])
+                .map(|(&row, &value)| (position[row as usize] as i64, value)),
+        );
+        column.sort_unstable_by_key(|&(row, _)| row);
+        for (slot, &(row, value)) in span.zip(&column) {
+            l_rows[slot] = row;
+            l_values[slot] = value;
+        }
+    }
 
     Ok(LuNumericResult {
         l_col_ptrs,
-        l_row_indices,
-        l_values,
+        l_row_indices: l_rows.clone(),
+        l_values: l_values.clone(),
         u_col_ptrs,
-        u_row_indices,
-        u_values,
-        row_perm,
-        row_perm_inv,
+        u_row_indices: u_rows.clone(),
+        u_values: u_values.clone(),
+        row_perm: row_perm.clone(),
+        row_perm_inv: position.clone(),
         small_pivots,
         row_swaps,
-        pivot_growth,
+        pivot_growth: if max_a > 0.0 { max_u_diag / max_a } else { 1.0 },
     })
-}
-
-/// DFS to compute reach set
-fn dfs_reach(
-    start: usize,
-    limit: usize,
-    l_adj: &[Vec<usize>],
-    visited: &mut [bool],
-    reach: &mut Vec<usize>,
-) {
-    if visited[start] || start >= limit {
-        return;
-    }
-
-    visited[start] = true;
-
-    // Visit children first (for topological order)
-    for &child in &l_adj[start] {
-        if child < limit {
-            dfs_reach(child, limit, l_adj, visited, reach);
-        }
-    }
-
-    reach.push(start);
 }
 
 // ============================================================================
