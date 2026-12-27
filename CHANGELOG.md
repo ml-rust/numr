@@ -12,71 +12,74 @@ version. Every later entry is a delta against the one below it.
 
 ---
 
-## [Unreleased]
+## [2.0.0] - 2026-12-27
 
 ### Breaking
 
-- `algorithm::linalg::matrix_functions_core` and the raw launchers of the Schur, eigenvalue, QZ, SVD and matrix function kernels are gone. Call the methods on the client.
+- Internal matrix function helpers are no longer part of the public API, so callers must use the client methods instead.
+- Raw GPU launchers for Schur, eigenvalue, QZ, singular value, and matrix function kernels are removed in favor of the client methods.
+- WebGPU backend support now requires wgpu 31.
+- The histogram operation without an explicit range now refuses data that contain an infinity unless a finite range is given.
+- The Sobol sequence generator now refuses skip offsets past its 32-bit length instead of repeating earlier points.
+- The determinant of a singular matrix now returns zero and the signed log determinant returns minus infinity on the CPU instead of returning an error.
+- General matrix functions on the CPU now refuse matrices with complex eigenvalues because a real-valued callback cannot evaluate them.
+- Sparse LU factorization on CUDA and WebGPU now refuses symbolic analysis without room for all fill and refuses zero pivots unless a diagonal shift is given.
+- Sparse QR rank tolerance is now relative to the largest column norm instead of an absolute threshold.
+- Sparse column kernels on CUDA now read their scale and pivot values from device memory.
 
 ### Added
 
-- `Runtime::fill` writes one element many times over. A custom runtime can keep the default.
+- Runtime backends can now fill device memory directly with a repeated element value instead of building a host buffer first.
 
 ### Changed
 
-- `gather`, `scatter` and integer `scatter_reduce` on the CPU no longer allocate for every element, and run about ten times faster.
-- `Tensor::zeros`, `ones` and `full_scalar` fill memory in place, which is 3 to 140 times faster on the CPU and sends nothing over the bus on CUDA.
-- `repeat_interleave` makes one copy instead of one for each slice.
-- `histogram` without a range refuses data that contain an infinity. Pass a finite range to count them.
-- `sobol` refuses a `skip` past the 32-bit length of the sequence on every backend, where the CPU and CUDA repeated points.
-- `det` of a singular matrix is 0 and `slogdet` minus infinity on the CPU, where both were an error.
-- `funm` on the CPU refuses a matrix with complex eigenvalues, which a function of real numbers cannot answer.
-- `sparse_lu_cuda` and `sparse_lu_wgpu` refuse a symbolic analysis without room for all fill, and a zero pivot unless a diagonal shift is given.
-- `QrOptions::rank_tolerance` is a share of the largest column, where it was an absolute number.
-- `colamd` orders by the fill each column causes, and QR factors of a grid matrix have less than half of their former entries.
-- `skew` and `kurtosis` on the CPU use `correction` when they reduce every dimension, where it was ignored, and `kurtosis` of two or three numbers is no longer 0.
-- `histogram` on a GPU needs memory for its input and its bins, where it needed one number for every element in every bin.
-- `funm` spreads equal eigenvalues further apart, which makes its result more accurate.
-- The sparse column kernels for CUDA read their scale and pivot from device memory. Pass a device address.
+- Gather, scatter, and integer scatter-reduce on the CPU avoid per-element allocations and run significantly faster.
+- Tensor zero, one, and constant fills write memory in place on the CPU and skip host-to-device transfers on CUDA.
+- Interleaved repeats copy data in a single pass instead of once per slice.
+- Sparse column ordering now accounts for the fill each column introduces, reducing sparse QR factor size on grid matrices.
+- Skewness and kurtosis on the CPU now apply the degrees-of-freedom correction when reducing all dimensions, and kurtosis of two or three elements no longer returns zero.
+- GPU histograms now allocate memory proportional to the input and bin count rather than the product of both.
+- General matrix functions separate equal eigenvalues further apart for better numerical accuracy.
 
 ### Fixed
 
-- `gather`, `scatter`, `softmax_bwd` and `matmul_bias` with an empty batch no longer read or write outside their tensors when the shapes do not match.
-- `narrow`, `reshape`, `broadcast_to` and `slice_assign` refuse sizes whose product or sum overflows.
-- Linear algebra, special function, sparse and `unique` operations on the CPU accept transposed and sliced tensors instead of panicking.
-- `betainc` and `betaincinv` on the CPU accept `F16`, `BF16` and the `FP8` types instead of panicking.
-- `histogram` finds the range of data that lie very close together or repeat one very large value.
-- `median`, `mode`, `quantile`, `histogram` and `meshgrid` accept transposed and sliced tensors.
-- `quantile` and `median` along one dimension work on CUDA, where a tensor of two or more dimensions was refused.
-- `quantile` on WebGPU follows its interpolation argument, where it was always linear.
-- `quantile` that lands on an infinity returns it instead of NaN.
-- `skew` and `kurtosis` of small numbers are right, where they came out close to zero.
-- `solve` on the CPU refuses a right-hand side of more than two axes, where it ignored the extra axes.
-- Convolutions refuse a kernel of size zero, and strides, dilations and paddings too large for a 32-bit integer.
-- `rms_norm` and `layer_norm` refuse a scalar input instead of panicking.
-- `randint` on the CPU draws from ranges wider than `i64::MAX`, and WebGPU refuses a range wider than 32 bits instead of truncating it.
-- `roll` returns an empty tensor unchanged instead of dividing by zero.
-- `triu` and `tril` accept any diagonal offset.
-- `F16` and `BF16` fill values round to the nearest number when the `f16` feature is off, where they were cut short.
-- A tensor whose size in bytes does not fit in a 64-bit number is refused instead of getting a small buffer.
-- `schur_decompose`, `eig_decompose`, `rsf2csf` and `qz_decompose` on the CPU return a true decomposition of matrices with complex or repeated eigenvalues, where the factors did not multiply back to the input.
-- `expm`, `logm`, `sqrtm`, `signm` and `fractional_matrix_power` on the CPU are exact to rounding for every matrix they accept, where complex or close eigenvalues gave wrong answers.
-- `svd_decompose` on the CPU returns orthonormal singular vectors for a rank deficient matrix.
-- `schur_decompose`, `eig_decompose`, `rsf2csf`, `qz_decompose`, `polar_decompose`, `expm`, `logm`, `sqrtm`, `signm` and `fractional_matrix_power` on CUDA and WebGPU return the same true answers as the CPU, where most matrices gave wrong ones.
-- `svd_decompose` on CUDA and WebGPU returns orthonormal singular vectors for a rank deficient matrix, where some were zero.
-- `solve`, `inverse`, `det`, `qr_decompose` and `cond` on CUDA and WebGPU accept matrices with small elements, where they counted as singular.
-- Linear algebra on CUDA and WebGPU reads transposed and sliced tensors correctly, where the answers were wrong without an error.
-- `matrix_rank` on the CPU counts singular values, where some matrices had too low a rank.
-- `solve`, `inverse`, `qr_decompose`, `eig_decompose_symmetric` and `cond` on the CPU judge a matrix by its own scale, where one with small elements counted as singular or zero.
-- Sparse LU on the CPU returns true factors when rows are swapped, where the factors and the solution were wrong.
-- Sparse LU on CUDA and WebGPU returns true factors, where only diagonal matrices were right and WebGPU failed outright.
-- Sparse QR solves on CUDA and WebGPU leave the right-hand side alone, where they overwrote it.
-- Sparse LU and QR solves on the CPU read a matrix of right-hand sides by column, where the numbers were mixed up or left out.
-- Sparse QR on the CPU finds the smallest residual when some columns depend on others.
-- `colamd` lists every column of a matrix with fewer columns than rows, where it left some out and QR panicked.
-- `ilu0`, `ic0` and `iluk` accept rows that do not list their columns in order, and `iluk` keeps all fill of its level.
-- The drop tolerance of `ilu0` and `ic0` no longer removes the diagonal.
-- A tensor too large for memory is an error in `zeros`, `ones`, `full_scalar` and `repeat_interleave` on the CPU instead of ending the process.
+- Gather, scatter, softmax backward, and biased matrix multiplication with empty batches no longer access memory outside their tensors on mismatched shapes.
+- Slicing, reshaping, broadcasting, and slice assignment now refuse sizes whose product or sum overflows.
+- Linear algebra, special functions, sparse operations, and unique element queries on the CPU now accept transposed and sliced views without panicking.
+- Incomplete beta functions and their inverses on the CPU now accept half-precision and 8-bit floating-point types.
+- Histograms now compute valid ranges for tightly clustered values and repeated large values.
+- Median, mode, quantile, histogram, and meshgrid operations now accept transposed and sliced views.
+- Quantiles and medians along a single dimension now work on CUDA for tensors with two or more dimensions.
+- Quantiles on WebGPU now honor the requested interpolation method instead of always using linear interpolation.
+- Quantiles that land on an infinity now return that infinity instead of not-a-number.
+- Skewness and kurtosis now produce accurate values for small-magnitude inputs.
+- Linear system solves on the CPU now refuse right-hand sides with more than two dimensions.
+- Convolutions now refuse zero-sized kernels and strides, dilations, or paddings that exceed 32-bit integers.
+- Normalization layers now refuse scalar inputs instead of panicking.
+- Random integer generation on the CPU supports ranges wider than 64-bit signed maximum, and WebGPU refuses ranges wider than 32 bits instead of truncating them.
+- Rolling an empty tensor now returns it unchanged instead of dividing by zero.
+- Upper and lower triangular extraction now accept any diagonal offset.
+- Half-precision fill values now round to the nearest representable value when optional half-precision support is disabled.
+- Tensors whose byte size exceeds 64-bit limits are now refused instead of allocating an undersized buffer.
+- Schur, general eigenvalue, complex Schur conversion, and generalized Schur decompositions on the CPU now reconstruct matrices with complex or repeated eigenvalues.
+- Matrix exponential, logarithm, square root, sign, and fractional power on the CPU now match their mathematical definitions for complex and close eigenvalues.
+- Singular value decomposition on the CPU now returns orthonormal singular vectors for rank-deficient matrices.
+- Dense decompositions, polar decomposition, and matrix functions on CUDA and WebGPU now agree with the CPU reference.
+- Singular value decomposition on CUDA and WebGPU now returns orthonormal singular vectors for rank-deficient matrices.
+- Dense solvers, inverses, determinants, QR decomposition, and condition numbers on CUDA and WebGPU now judge singularity relative to matrix scale.
+- Dense linear algebra on CUDA and WebGPU now reads transposed and sliced views accurately.
+- Dense solvers and banded solvers on CUDA now write multi-column solutions using the right-hand side width instead of the matrix height.
+- Matrix rank on the CPU now counts singular values accurately across all tested matrices.
+- Dense solvers, inverses, QR decomposition, symmetric eigendecomposition, and condition numbers on the CPU now judge singularity relative to matrix scale.
+- Sparse LU factorization on the CPU now produces accurate factors and solutions when rows are pivoted.
+- Sparse LU factorization on CUDA and WebGPU now produces accurate factors for general matrices, not only diagonal ones.
+- Sparse QR solves on CUDA and WebGPU no longer overwrite the caller's right-hand side tensor.
+- Sparse LU and QR solves on the CPU now read multi-column right-hand sides column by column.
+- Sparse QR factorization on the CPU now finds the minimum-residual solution when columns are linearly dependent.
+- Sparse column ordering now includes every column of rectangular matrices with fewer columns than rows.
+- Incomplete LU and Cholesky preconditioners now accept unsorted column indices and retain all requested fill entries.
+- Drop tolerance in incomplete LU and Cholesky preconditioners no longer removes diagonal entries.
+- Oversized CPU allocations for zeros, ones, constant fills, and interleaved repeats now return an error instead of aborting the process.
 
 ## [1.2.0] - 2026-12-10
 
