@@ -14,11 +14,19 @@ version. Every later entry is a delta against the one below it.
 
 ## [Unreleased]
 
+### Added
+
+- `Runtime::fill` writes one element many times over. A custom runtime can keep the default.
+
 ### Changed
 
 - `gather`, `scatter` and integer `scatter_reduce` on the CPU no longer allocate for every element, and run about ten times faster.
+- `Tensor::zeros`, `ones` and `full_scalar` fill memory in place, which is 3 to 140 times faster on the CPU and sends nothing over the bus on CUDA.
+- `repeat_interleave` makes one copy instead of one for each slice.
 - `histogram` without a range refuses data that contain an infinity. Pass a finite range to count them.
 - `sobol` refuses a `skip` past the 32-bit length of the sequence on every backend, where the CPU and CUDA repeated points.
+- `det` of a singular matrix is 0 and `slogdet` minus infinity on the CPU, where both were an error.
+- `funm` on the CPU refuses a matrix with complex eigenvalues, which a function of real numbers cannot answer.
 
 ### Fixed
 
@@ -33,6 +41,14 @@ version. Every later entry is a delta against the one below it.
 - `randint` on the CPU draws from ranges wider than `i64::MAX`, and WebGPU refuses a range wider than 32 bits instead of truncating it.
 - `roll` returns an empty tensor unchanged instead of dividing by zero.
 - `triu` and `tril` accept any diagonal offset.
+- `F16` and `BF16` fill values round to the nearest number when the `f16` feature is off, where they were cut short.
+- A tensor whose size in bytes does not fit in a 64-bit number is refused instead of getting a small buffer.
+- `schur_decompose`, `eig_decompose`, `rsf2csf` and `qz_decompose` on the CPU return a true decomposition of matrices with complex or repeated eigenvalues, where the factors did not multiply back to the input.
+- `expm`, `logm`, `sqrtm`, `signm` and `fractional_matrix_power` on the CPU are exact to rounding for every matrix they accept, where complex or close eigenvalues gave wrong answers.
+- `svd_decompose` on the CPU returns orthonormal singular vectors for a rank deficient matrix.
+- `matrix_rank` on the CPU counts singular values, where some matrices had too low a rank.
+- `solve`, `inverse`, `qr_decompose`, `eig_decompose_symmetric` and `cond` on the CPU judge a matrix by its own scale, where one with small elements counted as singular or zero.
+- A tensor too large for memory is an error in `zeros`, `ones`, `full_scalar` and `repeat_interleave` on the CPU instead of ending the process.
 
 ## [1.2.0] - 2026-12-10
 

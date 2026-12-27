@@ -7,6 +7,7 @@
 mod advanced_decompositions;
 mod banded;
 mod decompositions;
+mod dense;
 mod eig_general;
 mod eig_symmetric;
 mod linear_algebra_algorithms;

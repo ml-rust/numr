@@ -94,9 +94,7 @@ fn cond_typed<T: Element + LinalgElement>(
     let s_min = s_data[s_data.len() - 1].to_f64();
 
     // Condition number = s_max / s_min
-    // If s_min is essentially zero, return infinity
-    let eps = T::epsilon_val();
-    let cond = if s_min.abs() < eps {
+    let cond = if s_min == 0.0 {
         T::from_f64(f64::INFINITY)
     } else {
         T::from_f64(s_max / s_min)

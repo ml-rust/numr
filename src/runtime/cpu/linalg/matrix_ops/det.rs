@@ -2,7 +2,7 @@
 
 use super::super::super::jacobi::LinalgElement;
 use super::super::super::{CpuClient, CpuRuntime};
-use super::super::decompositions::lu_decompose_impl;
+use super::super::decompositions::factor;
 use crate::algorithm::linalg::{
     linalg_demote, linalg_promote, validate_linalg_dtype, validate_square_matrix,
 };
@@ -40,7 +40,7 @@ fn det_typed<T: Element + LinalgElement>(
     }
 
     // Compute LU decomposition
-    let lu_decomp = lu_decompose_impl(client, a)?;
+    let (lu_decomp, _) = factor(client, a)?;
     let lu_data: Vec<T> = host_vec(&lu_decomp.lu)?;
 
     // det = (-1)^num_swaps * product(U[i,i])

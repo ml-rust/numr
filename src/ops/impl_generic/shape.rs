@@ -93,9 +93,9 @@ pub fn unfold_impl<R: Runtime, C: ShapeOps<R>>(
 
 /// Generic repeat_interleave implementation.
 ///
-/// Repeats each element along a dimension. Composed from narrow + cat.
+/// Repeats each element along a dimension.
 pub fn repeat_interleave_impl<R: Runtime, C: ShapeOps<R>>(
-    client: &C,
+    _client: &C,
     tensor: &Tensor<R>,
     repeats: usize,
     dim: Option<isize>,
@@ -141,14 +141,21 @@ pub fn repeat_interleave_impl<R: Runtime, C: ShapeOps<R>>(
         )?);
     }
 
-    let mut chunks: Vec<Tensor<R>> = Vec::with_capacity(dim_size * repeats);
-    for i in 0..dim_size {
-        let slice = input.narrow(dim_idx as isize, i, 1)?;
-        for _ in 0..repeats {
-            chunks.push(slice.clone());
-        }
-    }
-
-    let refs: Vec<&Tensor<R>> = chunks.iter().collect();
-    client.cat(&refs, dim_idx as isize)
+    let shape = input.shape();
+    let mut out_shape = shape.to_vec();
+    out_shape[dim_idx] = dim_size
+        .checked_mul(repeats)
+        .ok_or_else(|| Error::InvalidArgument {
+            arg: "repeats",
+            reason: format!("{dim_size} * {repeats} elements do not fit"),
+        })?;
+    // One strided copy of a view that repeats each slice through a stride of 0.
+    let outer: usize = shape[..dim_idx].iter().product();
+    let inner: usize = shape[dim_idx + 1..].iter().product();
+    input
+        .contiguous()?
+        .reshape(&[outer, dim_size, 1, inner])?
+        .broadcast_to(&[outer, dim_size, repeats, inner])?
+        .contiguous()?
+        .reshape(&out_shape)
 }
