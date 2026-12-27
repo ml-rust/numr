@@ -388,7 +388,7 @@ impl SortingOps<WgpuRuntime> for WgpuClient {
         }
 
         // Step 1: Flatten and sort
-        let flat = a.reshape(&[numel])?;
+        let flat = a.contiguous()?.reshape(&[numel])?;
         let sorted_tensor = self.sort(&flat, 0, false)?;
 
         // Step 2: Count unique elements
@@ -477,7 +477,7 @@ impl SortingOps<WgpuRuntime> for WgpuClient {
         }
 
         // Step 1: Flatten and sort
-        let flat = a.reshape(&[numel])?;
+        let flat = a.contiguous()?.reshape(&[numel])?;
         let sorted_tensor = self.sort(&flat, 0, false)?;
 
         // Step 2: Mark boundaries (where value changes)

@@ -1,32 +1,8 @@
-//! Helper functions and macros for WebGPU linear algebra operations.
+//! Helper functions for WebGPU linear algebra operations.
 
 use super::super::{WgpuClient, WgpuRuntime};
 use crate::dtype::DType;
 use crate::tensor::{Layout, Storage, Tensor};
-
-/// Helper macro to get a GPU buffer from a pointer with proper error context.
-///
-/// # Usage
-///
-/// The call site must have `get_buffer` and `Error` in scope:
-/// ```ignore
-/// use super::super::client::get_buffer;
-/// use crate::error::Error;
-///
-/// let buffer = get_buffer_or_err!(ptr, "buffer name");
-/// ```
-macro_rules! get_buffer_or_err {
-    ($ptr:expr, $name:expr) => {
-        get_buffer($ptr).ok_or_else(|| {
-            Error::Internal(format!(
-                "Failed to get {} buffer from GPU allocation",
-                $name
-            ))
-        })?
-    };
-}
-
-pub(crate) use get_buffer_or_err;
 
 impl WgpuClient {
     /// Create a tensor that owns a raw WebGPU buffer pointer.

@@ -1,36 +1,12 @@
-//! Moment statistics (skewness, kurtosis) for CPU runtime.
+//! Higher-order moment statistics (skewness, kurtosis) on the CPU.
 
-use super::super::helpers::{dispatch_dtype, ensure_contiguous};
-use super::super::{CpuClient, CpuRuntime};
-use crate::dtype::Element;
+use crate::dtype::DType;
 use crate::error::Result;
-use crate::ops::{BinaryOps, ReduceOps, ScalarOps, StatisticalOps};
-use crate::runtime::common::statistics_common::{
-    DIVISION_EPSILON, compute_kurtosis, compute_skewness,
-};
+use crate::runtime::common::statistics_composite::{kurtosis_composite, skew_composite};
+use crate::runtime::cpu::{CpuClient, CpuRuntime};
 use crate::tensor::Tensor;
 
-/// Compute skewness (third standardized moment) along dimensions.
-///
-/// Skewness measures the asymmetry of a distribution.
-///
-/// # Formula
-///
-/// ```text
-/// skewness = E[(X - mu)^3] / sigma^3
-/// ```
-///
-/// # Arguments
-///
-/// * `client` - The CPU runtime client
-/// * `a` - Input tensor
-/// * `dims` - Dimensions to reduce (empty = all)
-/// * `keepdim` - Whether to keep reduced dimensions
-/// * `correction` - Bias correction (reserved for future use)
-///
-/// # Returns
-///
-/// Tensor containing the skewness values.
+/// Skewness (third standardized moment) over `dims`, all when empty.
 pub fn skew_impl(
     client: &CpuClient,
     a: &Tensor<CpuRuntime>,
@@ -38,80 +14,11 @@ pub fn skew_impl(
     keepdim: bool,
     correction: usize,
 ) -> Result<Tensor<CpuRuntime>> {
-    let dtype = a.dtype();
-    let shape = a.shape();
-    let ndim = shape.len();
-
-    // Handle scalar/global reduction case
-    if dims.is_empty() {
-        let numel = a.numel();
-        let a_contig = ensure_contiguous(a)?;
-        let a_ptr = a_contig.ptr();
-
-        let skewness = dispatch_dtype!(dtype, T => {
-            unsafe {
-                let slice = std::slice::from_raw_parts(a_ptr as *const T, numel);
-                compute_skewness(slice, correction)
-            }
-        }, "skew");
-
-        let out_shape = if keepdim { vec![1; ndim] } else { vec![] };
-        let out = Tensor::<CpuRuntime>::empty(&out_shape, dtype, &client.device)?;
-        let out_ptr = out.ptr();
-
-        dispatch_dtype!(dtype, T => {
-            unsafe { *(out_ptr as *mut T) = T::from_f64(skewness); }
-        }, "skew");
-
-        return Ok(out);
-    }
-
-    // Use composition for dimensional reduction: mean, centered, std, pow, div
-    let mean = client.mean(a, dims, true)?;
-    let centered = client.sub(a, &mean)?;
-
-    // Compute third moment: mean((centered)^3)
-    let centered_cubed = client.pow_scalar(&centered, 3.0)?;
-    let m3 = client.mean(&centered_cubed, dims, keepdim)?;
-
-    // Compute std^3
-    let std_val = client.std(a, dims, keepdim, correction)?;
-    let std_cubed = client.pow_scalar(&std_val, 3.0)?;
-
-    // skew = m3 / std^3 (with epsilon to avoid division by zero)
-    let epsilon = Tensor::<CpuRuntime>::full_scalar(
-        std_cubed.shape(),
-        dtype,
-        DIVISION_EPSILON,
-        &client.device,
-    )?;
-    let std_cubed_safe = client.add(&std_cubed, &epsilon)?;
-
-    client.div(&m3, &std_cubed_safe)
+    let work = DType::F64;
+    skew_composite(client, a, dims, keepdim, correction, work)
 }
 
-/// Compute kurtosis (fourth standardized moment, excess) along dimensions.
-///
-/// Excess kurtosis measures the "tailedness" of a distribution relative to
-/// a normal distribution.
-///
-/// # Formula
-///
-/// ```text
-/// excess_kurtosis = E[(X - mu)^4] / sigma^4 - 3
-/// ```
-///
-/// # Arguments
-///
-/// * `client` - The CPU runtime client
-/// * `a` - Input tensor
-/// * `dims` - Dimensions to reduce (empty = all)
-/// * `keepdim` - Whether to keep reduced dimensions
-/// * `correction` - Bias correction (reserved for future use)
-///
-/// # Returns
-///
-/// Tensor containing the excess kurtosis values.
+/// Excess kurtosis (fourth standardized moment less 3) over `dims`, all when empty.
 pub fn kurtosis_impl(
     client: &CpuClient,
     a: &Tensor<CpuRuntime>,
@@ -119,56 +26,58 @@ pub fn kurtosis_impl(
     keepdim: bool,
     correction: usize,
 ) -> Result<Tensor<CpuRuntime>> {
-    let dtype = a.dtype();
-    let shape = a.shape();
-    let ndim = shape.len();
+    let work = DType::F64;
+    kurtosis_composite(client, a, dims, keepdim, correction, work)
+}
 
-    // Handle scalar/global reduction case
-    if dims.is_empty() {
-        let numel = a.numel();
-        let a_contig = ensure_contiguous(a)?;
-        let a_ptr = a_contig.ptr();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::StatisticalOps;
+    use crate::runtime::Runtime;
+    use crate::runtime::cpu::CpuDevice;
 
-        let kurtosis = dispatch_dtype!(dtype, T => {
-            unsafe {
-                let slice = std::slice::from_raw_parts(a_ptr as *const T, numel);
-                compute_kurtosis(slice, correction)
+    /// The moments against their definition, for data of every size, whether
+    /// one dimension is reduced or all.
+    #[test]
+    fn moments_do_not_depend_on_the_size_of_the_data() {
+        let device = CpuDevice::new();
+        let client = CpuRuntime::default_client(&device);
+        let data = [1.0f64, 2.0, 3.0, 10.0, 2.5];
+        for correction in [0, 1] {
+            let n = data.len() as f64;
+            let mean = data.iter().sum::<f64>() / n;
+            let central = |p: i32| data.iter().map(|v| (v - mean).powi(p)).sum::<f64>();
+            let std = (central(2) / (n - correction as f64)).sqrt();
+            let skew = central(3) / n / std.powi(3);
+            let kurtosis = central(4) / n / std.powi(4) - 3.0;
+            for scale in [1e-9, 1.0, 1e9] {
+                let scaled: Vec<f64> = data.iter().map(|v| v * scale).collect();
+                let a = Tensor::<CpuRuntime>::from_slice(&scaled, &[5], &device).unwrap();
+                for dims in [&[][..], &[0]] {
+                    let got = client.skew(&a, dims, false, correction).unwrap();
+                    assert!((got.to_vec::<f64>()[0] - skew).abs() < 1e-9, "{scale}");
+                    let got = client.kurtosis(&a, dims, false, correction).unwrap();
+                    assert!((got.to_vec::<f64>()[0] - kurtosis).abs() < 1e-9, "{scale}");
+                }
             }
-        }, "kurtosis");
-
-        let out_shape = if keepdim { vec![1; ndim] } else { vec![] };
-        let out = Tensor::<CpuRuntime>::empty(&out_shape, dtype, &client.device)?;
-        let out_ptr = out.ptr();
-
-        dispatch_dtype!(dtype, T => {
-            unsafe { *(out_ptr as *mut T) = T::from_f64(kurtosis); }
-        }, "kurtosis");
-
-        return Ok(out);
+        }
+        let flat = Tensor::<CpuRuntime>::from_slice(&[0.1f32; 7], &[7], &device).unwrap();
+        let moments = [
+            client.skew(&flat, &[], false, 0),
+            client.kurtosis(&flat, &[0], false, 0),
+        ];
+        for moment in moments {
+            assert_eq!(moment.unwrap().to_vec::<f32>(), [0.0]);
+        }
     }
 
-    // Use composition for dimensional reduction
-    let mean = client.mean(a, dims, true)?;
-    let centered = client.sub(a, &mean)?;
-
-    // Compute fourth moment: mean((centered)^4)
-    let centered_fourth = client.pow_scalar(&centered, 4.0)?;
-    let m4 = client.mean(&centered_fourth, dims, keepdim)?;
-
-    // Compute std^4
-    let std_val = client.std(a, dims, keepdim, correction)?;
-    let std_fourth = client.pow_scalar(&std_val, 4.0)?;
-
-    // kurtosis = m4 / std^4 - 3 (with epsilon to avoid division by zero)
-    let epsilon = Tensor::<CpuRuntime>::full_scalar(
-        std_fourth.shape(),
-        dtype,
-        DIVISION_EPSILON,
-        &client.device,
-    )?;
-    let std_fourth_safe = client.add(&std_fourth, &epsilon)?;
-
-    let ratio = client.div(&m4, &std_fourth_safe)?;
-    let three = Tensor::<CpuRuntime>::full_scalar(ratio.shape(), dtype, 3.0, &client.device)?;
-    client.sub(&ratio, &three)
+    #[test]
+    fn a_quantile_that_is_infinite_is_not_nan() {
+        let device = CpuDevice::new();
+        let client = CpuRuntime::default_client(&device);
+        let a = Tensor::<CpuRuntime>::from_slice(&[1.0f32, f32::INFINITY], &[2], &device).unwrap();
+        let top = client.quantile(&a, 1.0, Some(0), false, "linear").unwrap();
+        assert_eq!(top.to_vec::<f32>(), [f32::INFINITY]);
+    }
 }

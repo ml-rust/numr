@@ -57,6 +57,8 @@ pub mod qr;
 pub mod symbolic;
 pub mod traits;
 pub mod types;
+#[cfg(feature = "wgpu")]
+mod wgpu_kernels;
 
 // Re-export types
 pub use types::{

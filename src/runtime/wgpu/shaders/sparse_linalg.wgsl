@@ -423,6 +423,8 @@ fn sparse_swap_rows(@builtin(global_invocation_id) gid: vec3<u32>) {
 struct QrReflectorParams {
     v_start: u32,
     v_len: u32,
+    v_offset: u32,  // Where v starts in its buffer
+    tau_index: u32,
 }
 
 @group(0) @binding(0) var<storage, read> qr_reflector_v: array<f32>;
@@ -437,7 +439,8 @@ fn sparse_qr_apply_reflector_f32(@builtin(local_invocation_id) lid: vec3<u32>) {
     let tid = lid.x;
     let v_start = qr_reflector_params.v_start;
     let v_len = qr_reflector_params.v_len;
-    let tau = qr_reflector_tau[0];
+    let v_offset = qr_reflector_params.v_offset;
+    let tau = qr_reflector_tau[qr_reflector_params.tau_index];
 
     if (tau == 0.0) { return; }
 
@@ -446,7 +449,7 @@ fn sparse_qr_apply_reflector_f32(@builtin(local_invocation_id) lid: vec3<u32>) {
     var i = tid;
     loop {
         if (i >= v_len) { break; }
-        my_sum += qr_reflector_v[i] * qr_reflector_work[v_start + i];
+        my_sum += qr_reflector_v[v_offset + i] * qr_reflector_work[v_start + i];
         i += 256u;
     }
     qr_dot_partial[tid] = my_sum;
@@ -469,7 +472,7 @@ fn sparse_qr_apply_reflector_f32(@builtin(local_invocation_id) lid: vec3<u32>) {
     i = tid;
     loop {
         if (i >= v_len) { break; }
-        qr_reflector_work[v_start + i] -= scale * qr_reflector_v[i];
+        qr_reflector_work[v_start + i] -= scale * qr_reflector_v[v_offset + i];
         i += 256u;
     }
 }

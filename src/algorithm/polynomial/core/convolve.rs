@@ -125,8 +125,8 @@ where
     // 3. Flatten both and use scatter_reduce(Sum) to accumulate
 
     // Reshape a to [n_a, 1] and b to [1, n_b] for broadcasting
-    let a_col = a.reshape(&[n_a, 1])?;
-    let b_row = b.reshape(&[1, n_b])?;
+    let a_col = a.contiguous()?.reshape(&[n_a, 1])?;
+    let b_row = b.contiguous()?.reshape(&[1, n_b])?;
 
     // Outer product via broadcasting: [n_a, 1] * [1, n_b] = [n_a, n_b]
     let outer = client.mul(&a_col, &b_row)?;

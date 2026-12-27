@@ -82,20 +82,8 @@ pub mod kernel_names {
     pub const LINALG_SOLVERS_MODULE: &str = "linalg_solvers";
     /// Matrix decompositions (LU, Cholesky, QR)
     pub const LINALG_DECOMP_MODULE: &str = "linalg_decomp";
-    /// SVD decomposition (Jacobi algorithm)
-    pub const LINALG_SVD_MODULE: &str = "linalg_svd";
-    /// Symmetric eigenvalue decomposition (Jacobi algorithm)
-    pub const LINALG_EIGEN_MODULE: &str = "linalg_eigen";
-    /// Schur decomposition (Hessenberg + QR iteration)
-    pub const LINALG_SCHUR_MODULE: &str = "linalg_schur";
-    /// General eigenvalue decomposition
-    pub const LINALG_EIGEN_GENERAL_MODULE: &str = "linalg_eigen_general";
-    /// Advanced decompositions (rsf2csf)
-    pub const LINALG_ADVANCED_MODULE: &str = "linalg_advanced";
-    /// QZ decomposition (generalized Schur - double-shift algorithm)
-    pub const LINALG_QZ_MODULE: &str = "linalg_qz";
-    /// Matrix functions (exp, log, sqrt on quasi-triangular matrices)
-    pub const LINALG_MATRIX_FUNCS_MODULE: &str = "linalg_matrix_funcs";
+    /// Schur form, eigenvalues, QZ, SVD and the matrix functions through them
+    pub const LINALG_DENSE_MODULE: &str = "linalg_dense";
     /// Matrix multiplication operations (native tiled GEMM)
     pub const MATMUL_MODULE: &str = "matmul";
     /// Grouped FP32 GEMM with device-side group boundaries.

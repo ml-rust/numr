@@ -29,29 +29,16 @@ pub use super::linalg_launchers::{
     launch_det_from_lu,
     launch_diag,
     launch_diagflat,
-    // Eigendecomposition
-    launch_eig_general,
-    launch_eig_jacobi_symmetric,
-    // Matrix functions
-    launch_exp_quasi_triangular,
     launch_extract_column,
     launch_forward_sub,
     // Kronecker and Khatri-Rao products
     launch_khatri_rao,
     launch_kron,
-    launch_log_quasi_triangular,
     launch_lu_decompose,
     launch_matrix_copy,
     launch_max_abs,
     launch_qr_decompose,
-    // Advanced decompositions
-    launch_qz_decompose,
-    launch_rsf2csf,
     launch_scatter_column,
-    launch_schur_decompose,
-    launch_sqrt_quasi_triangular,
-    // SVD
-    launch_svd_jacobi,
     launch_thomas_solve,
     launch_trace,
     // Batched triangular solves

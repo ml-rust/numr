@@ -57,7 +57,7 @@ pub fn quantile_impl(
             return Tensor::<CpuRuntime>::empty(&out_shape, dtype, &client.device);
         }
 
-        let flat = a.reshape(&[numel])?;
+        let flat = a.contiguous()?.reshape(&[numel])?;
         return quantile_impl(client, &flat, q, Some(0), keepdim, interpolation);
     }
 

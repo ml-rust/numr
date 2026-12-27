@@ -40,26 +40,8 @@ use crate::tensor::Tensor;
 pub trait MatrixFunctionsAlgorithms<R: Runtime> {
     /// Matrix exponential: e^A
     ///
-    /// Computes the matrix exponential using the Schur-Parlett algorithm:
-    /// 1. Compute Schur decomposition: `A = Z @ T @ Z^T`
-    /// 2. Compute `exp(T)` for quasi-triangular `T`
-    /// 3. Reconstruct: `exp(A) = Z @ exp(T) @ Z^T`
-    ///
-    /// # Algorithm for Quasi-Triangular T
-    ///
-    /// For 1×1 diagonal blocks: `exp(t_ii) = e^{t_ii}`
-    ///
-    /// For 2×2 diagonal blocks (complex conjugate eigenvalues `a ± bi`):
-    /// ```text
-    /// exp([a, b; -b, a]) = e^a * [cos(b), sin(b); -sin(b), cos(b)]
-    /// ```
-    ///
-    /// For off-diagonal elements, use the formula:
-    /// ```text
-    /// exp(T)[i,j] = (exp(T[i,i]) - exp(T[j,j])) / (T[i,i] - T[j,j]) * T[i,j]
-    ///              when T[i,i] ≠ T[j,j]
-    /// exp(T)[i,j] = exp(T[i,i]) * T[i,j]  when T[i,i] = T[j,j]
-    /// ```
+    /// Computed by scaling and squaring a rational approximation, which is exact to
+    /// rounding for any spread of the eigenvalues.
     ///
     /// # Properties
     ///
@@ -91,15 +73,8 @@ pub trait MatrixFunctionsAlgorithms<R: Runtime> {
 
     /// Matrix square root: A^{1/2} (principal branch)
     ///
-    /// Computes the principal square root using Denman-Beavers iteration:
-    /// ```text
-    /// Y_0 = A, Z_0 = I
-    /// REPEAT:
-    ///   Y_{k+1} = (Y_k + Z_k^{-1}) / 2
-    ///   Z_{k+1} = (Z_k + Y_k^{-1}) / 2
-    /// UNTIL convergence
-    /// sqrt(A) = Y_∞
-    /// ```
+    /// Computed from the Schur form: the root of the triangle is found one block at
+    /// a time and turned back.
     ///
     /// # Requirements
     ///
@@ -113,14 +88,7 @@ pub trait MatrixFunctionsAlgorithms<R: Runtime> {
 
     /// Matrix sign function: sign(A)
     ///
-    /// Computes the matrix sign function using Newton iteration:
-    /// ```text
-    /// X_0 = A
-    /// REPEAT:
-    ///   X_{k+1} = (X_k + X_k^{-1}) / 2
-    /// UNTIL convergence
-    /// sign(A) = X_∞
-    /// ```
+    /// Newton iteration `X = (X + X^{-1}) / 2` from `A`, until it settles.
     ///
     /// # Properties
     ///
@@ -153,7 +121,10 @@ pub trait MatrixFunctionsAlgorithms<R: Runtime> {
 
     /// General matrix function: f(A) for any scalar function f
     ///
-    /// Computes f(A) using the Schur-Parlett algorithm.
+    /// Computes f(A) from the Schur form with the Parlett recurrence. The eigenvalues
+    /// must be real; equal ones are spread by the cube root of the precision, which
+    /// limits the accuracy of the result. The triangle is evaluated on the host,
+    /// where `f` is.
     ///
     /// # Closure Requirements
     ///

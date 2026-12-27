@@ -94,7 +94,7 @@ fn native_int_acc_reduce(
     // A 0-dim tensor has nothing to reduce: every one of these ops returns the
     // element itself.
     if shape.is_empty() || dims.is_empty() {
-        return a.reshape(out_shape);
+        return a.contiguous()?.reshape(out_shape);
     }
 
     for &d in dims {

@@ -47,7 +47,6 @@ pub mod gemm_epilogue;
 pub mod gemm_epilogue_bwd;
 pub mod gemv_bt;
 pub mod matmul;
-pub mod matrix_funcs_launcher;
 pub mod norm;
 pub mod reduce;
 pub mod semiring_matmul;
@@ -124,10 +123,6 @@ pub use index::{
     launch_scatter_reduce, launch_slice_assign,
 };
 pub use logical::{launch_logical_and, launch_logical_not, launch_logical_or, launch_logical_xor};
-pub use matrix_funcs_launcher::{
-    compute_schur_func_gpu, launch_diagonal_func, launch_parlett_column,
-    launch_validate_eigenvalues,
-};
 pub use pipeline::{LayoutKey, PipelineCache, WORKGROUP_SIZE, workgroup_count};
 pub use quasirandom::{launch_halton, launch_latin_hypercube, launch_sobol};
 #[cfg(feature = "sparse")]

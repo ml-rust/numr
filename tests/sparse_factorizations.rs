@@ -470,6 +470,91 @@ macro_rules! gpu_solves {
     }};
 }
 
+/// Solves random systems on a GPU with QR factors, square and with more rows than
+/// columns, and checks that the right-hand side is left alone
+#[cfg(any(feature = "wgpu", feature = "cuda"))]
+macro_rules! gpu_qr_solves {
+    ($runtime:ty, $device:expr, $float:ty, $limit:expr, $factorize:expr, $solve:expr) => {{
+        let mut rng = Rng(11);
+        for case in 0..14 {
+            let n = [1, 2, 5, 9, 20, 40, 300][case % 7];
+            let m = n + [0, 3][case / 7];
+            let (mut dense, _) = random(&mut rng, m, n, 0.15);
+            for (i, row) in dense.iter_mut().enumerate().take(n) {
+                row[i] = 4.0 + n as f64 * 0.3;
+            }
+            let on_host = compress(&dense);
+            let ptrs: Vec<i64> = on_host.col_ptrs().to_vec();
+            let rows: Vec<i64> = on_host.row_indices().to_vec();
+            let values: Vec<f64> = on_host.values().to_vec();
+            let values: Vec<$float> = values.iter().map(|&v| v as $float).collect();
+            let a =
+                CscData::<$runtime>::from_slices(&ptrs, &rows, &values, [m, n], $device).unwrap();
+            let factors = $factorize(&a, &ptrs, &rows).unwrap();
+
+            let x: Vec<f64> = (0..n).map(|_| rng.next()).collect();
+            let given: Vec<$float> = dense
+                .iter()
+                .map(|row| row.iter().zip(&x).map(|(a, x)| a * x).sum::<f64>() as $float)
+                .collect();
+            for shape in [&[m][..], &[m, 1]] {
+                let b = Tensor::<$runtime>::from_slice(&given, shape, $device).unwrap();
+                let solved = $solve(&factors, &b).unwrap();
+                assert_eq!(solved.shape()[0], n);
+                assert_eq!(solved.ndim(), shape.len());
+                let solved: Vec<$float> = solved.to_vec();
+                for (got, want) in solved.iter().zip(&x) {
+                    let gap = (*got as f64 - want).abs();
+                    assert!(gap < $limit, "case {case}: {got} instead of {want}");
+                }
+                assert_eq!(b.to_vec::<$float>(), given, "case {case}: b changed");
+            }
+        }
+    }};
+}
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn wgpu_qr_solves_systems() {
+    use numr::algorithm::sparse_linalg::qr::{sparse_qr_simple_wgpu, sparse_qr_solve_wgpu};
+    use numr::runtime::Runtime;
+    use numr::runtime::wgpu::{WgpuDevice, WgpuRuntime};
+    if !numr::runtime::wgpu::is_wgpu_available() {
+        return;
+    }
+    let device = WgpuDevice::new(0);
+    let client = WgpuRuntime::default_client(&device);
+    gpu_qr_solves!(
+        WgpuRuntime,
+        &device,
+        f32,
+        1e-4,
+        |a, p, r| sparse_qr_simple_wgpu(&client, a, p, r, &QrOptions::default()),
+        |f, b| sparse_qr_solve_wgpu(&client, f, b)
+    );
+}
+
+#[cfg(feature = "cuda")]
+#[test]
+fn cuda_qr_solves_systems() {
+    use numr::algorithm::sparse_linalg::qr::{sparse_qr_simple_cuda, sparse_qr_solve_cuda};
+    use numr::runtime::Runtime;
+    use numr::runtime::cuda::{CudaDevice, CudaRuntime};
+    if !numr::runtime::cuda::is_cuda_available() {
+        return;
+    }
+    let device = CudaDevice::new(0);
+    let client = CudaRuntime::default_client(&device);
+    gpu_qr_solves!(
+        CudaRuntime,
+        &device,
+        f64,
+        1e-11,
+        |a, p, r| sparse_qr_simple_cuda(&client, a, p, r, &QrOptions::default()),
+        |f, b| sparse_qr_solve_cuda(&client, f, b)
+    );
+}
+
 #[cfg(feature = "wgpu")]
 #[test]
 fn wgpu_lu_solves_systems() {

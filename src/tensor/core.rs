@@ -611,7 +611,7 @@ impl<R: Runtime> Tensor<R> {
     }
 
     /// Copy this tensor's elements to a new contiguous storage.
-    fn copied_contiguous(&self) -> Result<Self> {
+    pub(crate) fn copied_contiguous(&self) -> Result<Self> {
         let dtype = self.dtype();
         let device = self.storage.device();
         let numel = self.numel();

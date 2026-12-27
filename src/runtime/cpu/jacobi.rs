@@ -1,9 +1,4 @@
-//! Shared Jacobi algorithm utilities for SVD and Eigendecomposition
-//!
-//! This module contains the common Jacobi rotation computation and matrix
-//! operations shared between One-Sided Jacobi SVD and Two-Sided Jacobi
-//! Eigendecomposition. The rotation parameters use the numerically stable
-//! LAPACK formula to avoid catastrophic cancellation.
+//! The element operations of the dense factorizations on the CPU.
 
 use crate::dtype::Element;
 

@@ -16,6 +16,7 @@ pub fn lu_decompose(
     client: &WgpuClient,
     a: &Tensor<WgpuRuntime>,
 ) -> Result<LuDecomposition<WgpuRuntime>> {
+    let a = &a.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
     let (m, n) = validate_matrix_2d(a.shape())?;
     let k = m.min(n);
@@ -130,6 +131,7 @@ pub fn cholesky_decompose(
     client: &WgpuClient,
     a: &Tensor<WgpuRuntime>,
 ) -> Result<CholeskyDecomposition<WgpuRuntime>> {
+    let a = &a.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
     let n = validate_square_matrix(a.shape())?;
     let dtype = a.dtype();
@@ -214,6 +216,7 @@ pub fn qr_decompose_internal(
     a: &Tensor<WgpuRuntime>,
     thin: bool,
 ) -> Result<QrDecomposition<WgpuRuntime>> {
+    let a = &a.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
     let (m, n) = validate_matrix_2d(a.shape())?;
     let k = m.min(n);

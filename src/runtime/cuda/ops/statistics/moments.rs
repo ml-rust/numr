@@ -1,15 +1,13 @@
-//! Higher-order moment statistics for CUDA runtime (skewness, kurtosis)
-//!
-//! Uses dtype promotion for reduced-precision types (F16, BF16, FP8) since
-//! higher-order moments (x^3, x^4) overflow in low precision.
+//! Higher-order moment statistics (skewness, kurtosis) on CUDA.
 
-use crate::algorithm::linalg::helpers::{linalg_demote, linalg_promote};
 use crate::error::Result;
-use crate::runtime::common::statistics_common;
+use crate::runtime::common::statistics_composite::{
+    kurtosis_composite, skew_composite, statistics_dtype,
+};
 use crate::runtime::cuda::{CudaClient, CudaRuntime};
 use crate::tensor::Tensor;
 
-/// Compute skewness (third standardized moment) using composition.
+/// Skewness (third standardized moment) over `dims`, all when empty.
 pub fn skew_impl(
     client: &CudaClient,
     a: &Tensor<CudaRuntime>,
@@ -17,12 +15,11 @@ pub fn skew_impl(
     keepdim: bool,
     correction: usize,
 ) -> Result<Tensor<CudaRuntime>> {
-    let (a_promoted, original_dtype) = linalg_promote(client, a)?;
-    let result = statistics_common::skew_composite(client, &a_promoted, dims, keepdim, correction)?;
-    linalg_demote(client, result, original_dtype)
+    let work = statistics_dtype(a.dtype(), true);
+    skew_composite(client, a, dims, keepdim, correction, work)
 }
 
-/// Compute kurtosis (fourth standardized moment, excess) using composition.
+/// Excess kurtosis (fourth standardized moment less 3) over `dims`, all when empty.
 pub fn kurtosis_impl(
     client: &CudaClient,
     a: &Tensor<CudaRuntime>,
@@ -30,8 +27,6 @@ pub fn kurtosis_impl(
     keepdim: bool,
     correction: usize,
 ) -> Result<Tensor<CudaRuntime>> {
-    let (a_promoted, original_dtype) = linalg_promote(client, a)?;
-    let result =
-        statistics_common::kurtosis_composite(client, &a_promoted, dims, keepdim, correction)?;
-    linalg_demote(client, result, original_dtype)
+    let work = statistics_dtype(a.dtype(), true);
+    kurtosis_composite(client, a, dims, keepdim, correction, work)
 }

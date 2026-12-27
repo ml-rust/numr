@@ -2,7 +2,8 @@
 
 use super::super::super::CudaRuntime;
 use super::super::super::client::CudaClient;
-use super::super::svd::svd_decompose_impl;
+
+use crate::algorithm::linalg::impl_generic::dense::svd_impl;
 use crate::algorithm::linalg::{
     LinearAlgebraAlgorithms, MatrixNormOrder, validate_linalg_dtype, validate_matrix_2d,
 };
@@ -84,12 +85,12 @@ pub fn matrix_norm_impl(
         }
         MatrixNormOrder::Spectral => {
             // Spectral norm: ||A||_2 = max(singular_values(A))
-            let svd = svd_decompose_impl(client, a)?;
+            let svd = svd_impl(client, a)?;
             client.max(&svd.s, &[], false)
         }
         MatrixNormOrder::Nuclear => {
             // Nuclear norm: ||A||_* = sum(singular_values(A))
-            let svd = svd_decompose_impl(client, a)?;
+            let svd = svd_impl(client, a)?;
             client.sum(&svd.s, &[], false)
         }
     }
