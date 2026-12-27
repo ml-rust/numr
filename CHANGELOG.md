@@ -16,6 +16,7 @@ version. Every later entry is a delta against the one below it.
 
 ### Fixed
 
+- Convolution with a bias in BF16 rounds once on CUDA devices without BF16 tensor cores, where it rounded before adding the bias.
 - Fused convolution with a residual in F16 or BF16 rounds once on hardware without a native kernel, where it lost accuracy when the residual cancelled the output.
 
 ## [2.0.0] - 2026-12-27

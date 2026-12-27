@@ -9,10 +9,11 @@ use super::conv1d_im2col::{
     conv1d_im2col, conv1d_pointwise_gemm, use_conv1d_im2col, use_conv1d_pointwise_gemm,
 };
 use super::conv2d_im2col::{conv2d_im2col, use_conv2d_im2col};
+use crate::dtype::DType;
 use crate::error::Result;
 use crate::ops::conv_common::{validate_conv1d, validate_conv2d, validate_depthwise_conv2d};
 use crate::ops::conv_transpose_common::validate_conv_transpose1d;
-use crate::ops::{ConvOps, PaddingMode};
+use crate::ops::{ConvOps, PaddingMode, TypeConversionOps};
 use crate::runtime::cuda::kernels::{
     launch_conv_transpose1d, launch_conv1d, launch_conv2d, launch_depthwise_conv2d,
 };
@@ -273,6 +274,15 @@ impl ConvOps<CudaRuntime> for CudaClient {
         // Every other well-shaped convolution runs as im2col + GEMM; the
         // direct kernel below stays the path for every other shape.
         if use_conv2d_im2col(&params, dtype) {
+            // This path adds the bias to the rounded product. In F32 a half
+            // result still rounds once, like the native and direct kernels.
+            let half = matches!(dtype, DType::F16 | DType::BF16);
+            if let Some(bias) = bias.as_ref().filter(|_| half) {
+                let wide = |t| self.cast(t, DType::F32);
+                let (input, weight, bias) = (wide(&input)?, wide(&weight)?, wide(bias)?);
+                let out = conv2d_im2col(self, &input, &weight, Some(&bias), &params)?;
+                return self.cast(&out, dtype);
+            }
             return conv2d_im2col(self, &input, &weight, bias.as_ref(), &params);
         }
 
