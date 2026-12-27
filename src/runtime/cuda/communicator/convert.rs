@@ -19,6 +19,7 @@ pub(super) fn dtype_to_nccl(dtype: DType) -> Result<nccl_sys::ncclDataType_t> {
         DType::I64 => Ok(nccl_sys::ncclDataType_t::ncclInt64),
         DType::I8 => Ok(nccl_sys::ncclDataType_t::ncclInt8),
         DType::U32 => Ok(nccl_sys::ncclDataType_t::ncclUint32),
+        DType::U64 => Ok(nccl_sys::ncclDataType_t::ncclUint64),
         DType::U8 => Ok(nccl_sys::ncclDataType_t::ncclUint8),
         _ => Err(Error::UnsupportedDType {
             dtype,

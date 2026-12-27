@@ -20,6 +20,11 @@ fn map_nexar_err(e: nexar::NexarError) -> Error {
     Error::Backend(format!("hierarchical communicator (nexar): {e}"))
 }
 
+/// Maps the error of a copy on the device to a numr error.
+fn copy_err(e: cudarc::driver::DriverError) -> Error {
+    Error::Backend(format!("hierarchical communicator: device copy: {e}"))
+}
+
 /// Hierarchical communicator backed by [`nexar_nccl::HierarchicalComm`].
 ///
 /// Combines NCCL for intra-node GPU-GPU with nexar for inter-node
@@ -114,16 +119,19 @@ impl Communicator for HierarchicalCommunicator {
             .block_on(unsafe { self.comm.allreduce(send_ptr, total, nd, no) })
             .map_err(map_err)?;
 
-        // Step 2: copy this rank's chunk to recv_ptr
-        let elem_size = dtype.size_in_bytes();
-        let offset = self.comm.rank() as usize * count * elem_size;
-        let bytes = count * elem_size;
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                (send_ptr as *const u8).add(offset),
-                recv_ptr as *mut u8,
-                bytes,
-            );
+        // Step 2: copy this rank's chunk to recv_ptr. Both are device memory.
+        let bytes = count * dtype.size_in_bytes();
+        let own = send_ptr + (self.comm.rank() as usize * bytes) as u64;
+        if bytes > 0 && own != recv_ptr {
+            let stream = self.comm.nccl().stream();
+            stream.context().bind_to_thread().map_err(copy_err)?;
+            // SAFETY: the caller guarantees that `send_ptr` holds `count` elements for each
+            // rank and `recv_ptr` has room for `count`, both on the device of this stream.
+            unsafe {
+                cudarc::driver::result::memcpy_dtod_async(recv_ptr, own, bytes, stream.cu_stream())
+            }
+            .map_err(copy_err)?;
+            self.sync()?;
         }
         Ok(())
     }
