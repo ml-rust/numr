@@ -20,7 +20,6 @@ __device__ void lu_decompose_impl(T* __restrict__ lu,
 
     unsigned int k = (m < n) ? m : n;
     int swaps = 0;
-    const T eps = dtype_traits<T>::small_eps();
 
     for (unsigned int col = 0; col < k; col++) {
         // Find pivot (max absolute value in column col, rows col to m-1)
@@ -49,7 +48,7 @@ __device__ void lu_decompose_impl(T* __restrict__ lu,
 
         // Check for singularity
         T pivot = lu[col * n + col];
-        if (dtype_traits<T>::abs(pivot) < eps) {
+        if (!(dtype_traits<T>::abs(pivot) > dtype_traits<T>::zero())) {
             *singular_flag = 1;
             return;
         }
@@ -128,7 +127,6 @@ __device__ void qr_decompose_impl(T* __restrict__ q,
 
     unsigned int k = (m < n) ? m : n;
     unsigned int q_cols = thin ? k : m;
-    const T small_eps = dtype_traits<T>::small_eps();
 
     // Initialize Q to identity
     for (unsigned int i = 0; i < m; i++) {
@@ -146,32 +144,27 @@ __device__ void qr_decompose_impl(T* __restrict__ q,
             v[i] = dtype_traits<T>::zero();
         }
 
-        // Compute norm of column below diagonal
+        // The column from the diagonal on, divided by its largest element so that
+        // its squares neither overflow nor vanish.
+        T size = dtype_traits<T>::zero();
+        for (unsigned int i = col; i < m; i++) {
+            T val = dtype_traits<T>::abs(r[i * n + col]);
+            size = (val > size) ? val : size;
+        }
+        if (size == dtype_traits<T>::zero()) continue;
         T norm_sq = dtype_traits<T>::zero();
         for (unsigned int i = col; i < m; i++) {
-            T val = r[i * n + col];
-            norm_sq += val * val;
+            v[i - col] = r[i * n + col] / size;
+            norm_sq += v[i - col] * v[i - col];
         }
+
+        // Householder vector: v = x + sign(x0) |x| e1, at unit length
         T norm = dtype_traits<T>::sqrt(norm_sq);
-
-        if (norm < small_eps) continue;
-
-        // Compute Householder vector
-        T alpha = (r[col * n + col] >= dtype_traits<T>::zero()) ? -norm : norm;
-
-        T v0 = r[col * n + col] - alpha;
-        T v_norm_sq = v0 * v0;
-        for (unsigned int i = col + 1; i < m; i++) {
-            v_norm_sq += r[i * n + col] * r[i * n + col];
-        }
-        T v_norm = dtype_traits<T>::sqrt(v_norm_sq);
-
-        if (v_norm < small_eps) continue;
-
-        // Normalize v
-        v[0] = v0 / v_norm;
-        for (unsigned int i = col + 1; i < m; i++) {
-            v[i - col] = r[i * n + col] / v_norm;
+        T x0 = v[0];
+        v[0] = (x0 >= dtype_traits<T>::zero()) ? x0 + norm : x0 - norm;
+        T v_norm = dtype_traits<T>::sqrt(norm_sq - x0 * x0 + v[0] * v[0]);
+        for (unsigned int i = 0; i < m - col; i++) {
+            v[i] = v[i] / v_norm;
         }
         unsigned int v_len = m - col;
 

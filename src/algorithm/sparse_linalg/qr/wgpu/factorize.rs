@@ -88,14 +88,6 @@ pub(super) fn run_factorization_wgpu(
     // Create reusable uniform buffers
     let uniform_bufs = create_uniform_buffers(wgpu_device);
 
-    // Tau scalar buffer for per-reflector access (WGPU doesn't support buffer offsets)
-    let tau_scalar_buf = wgpu_device.create_buffer(&BufferDescriptor {
-        label: Some("qr_tau_scalar"),
-        size: 4,
-        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-
     let elem_size = 4u64; // f32
 
     // Column loop
@@ -122,11 +114,9 @@ pub(super) fn run_factorization_wgpu(
             &uniform_bufs,
             &h_values_buf,
             &tau_buf,
-            &tau_scalar_buf,
             &work_buf,
             k,
             m,
-            elem_size,
         )?;
 
         dispatch_extract_r(
@@ -282,7 +272,7 @@ fn create_uniform_buffers(dev: &wgpu::Device) -> UniformBuffers {
     let make = |label| {
         dev.create_buffer(&BufferDescriptor {
             label: Some(label),
-            size: 8,
+            size: 16,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         })
@@ -428,46 +418,27 @@ fn dispatch_apply_reflectors(
     u: &UniformBuffers,
     h_values_buf: &wgpu::Buffer,
     tau_buf: &wgpu::Buffer,
-    tau_scalar_buf: &wgpu::Buffer,
     work_buf: &wgpu::Buffer,
     k: usize,
     m: usize,
-    elem_size: u64,
 ) -> Result<()> {
     for j in 0..k {
-        // Copy tau[j] to scalar buffer (GPU-to-GPU)
-        let tau_byte_offset = (j as u64) * elem_size;
-        let mut enc = dev.create_command_encoder(&Default::default());
-        enc.copy_buffer_to_buffer(tau_buf, tau_byte_offset, tau_scalar_buf, 0, 4);
-        queue.submit(std::iter::once(enc.finish()));
-
-        // Extract v sub-range into temp buffer (GPU-to-GPU copy, not CPU transfer)
-        let v_byte_offset = (h_offset(j, m) as u64) * elem_size;
-        let v_len = m - j;
-        let v_byte_len = (v_len as u64) * elem_size;
-
-        let v_temp_buf = dev.create_buffer(&BufferDescriptor {
-            label: Some("qr_v_temp"),
-            size: v_byte_len.max(4),
-            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut enc = dev.create_command_encoder(&Default::default());
-        enc.copy_buffer_to_buffer(h_values_buf, v_byte_offset, &v_temp_buf, 0, v_byte_len);
-        queue.submit(std::iter::once(enc.finish()));
-
         #[repr(C)]
         #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
         struct Params {
             v_start: u32,
             v_len: u32,
+            v_offset: u32,
+            tau_index: u32,
         }
         queue.write_buffer(
             &u.reflector,
             0,
             bytemuck::bytes_of(&Params {
                 v_start: j as u32,
-                v_len: v_len as u32,
+                v_len: (m - j) as u32,
+                v_offset: h_offset(j, m) as u32,
+                tau_index: j as u32,
             }),
         );
 
@@ -479,11 +450,11 @@ fn dispatch_apply_reflectors(
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: v_temp_buf.as_entire_binding(),
+                        resource: h_values_buf.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: tau_scalar_buf.as_entire_binding(),
+                        resource: tau_buf.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,

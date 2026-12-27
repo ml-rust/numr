@@ -30,14 +30,12 @@ pub fn sparse_qr_solve_cuda(
     b: &Tensor<CudaRuntime>,
 ) -> Result<Tensor<CudaRuntime>> {
     let [m, n] = factors.r.shape;
-    let b_shape = b.shape();
-
-    if b_shape.is_empty() || b_shape[0] != m {
-        return Err(Error::ShapeMismatch {
-            expected: vec![m],
-            got: b_shape.to_vec(),
-        });
-    }
+    let out_shape = super::super::one_solution_shape(
+        b.shape(),
+        m,
+        n,
+        "sparse QR solve with several right-hand sides on CUDA",
+    )?;
 
     if factors.rank < n {
         return Err(Error::Internal(format!(
@@ -62,8 +60,8 @@ pub fn sparse_qr_solve_cuda(
     })?;
 
     match dtype {
-        DType::F32 => solve_impl::<f32>(client, factors, b, gpu_h, gpu_tau, m, n),
-        DType::F64 => solve_impl::<f64>(client, factors, b, gpu_h, gpu_tau, m, n),
+        DType::F32 => solve_impl::<f32>(client, factors, b, gpu_h, gpu_tau, m, n, &out_shape),
+        DType::F64 => solve_impl::<f64>(client, factors, b, gpu_h, gpu_tau, m, n, &out_shape),
         _ => unreachable!(),
     }
 }
@@ -236,6 +234,7 @@ impl SolveScalar for f64 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn solve_impl<T: SolveScalar>(
     client: &CudaClient,
     factors: &QrFactors<CudaRuntime>,
@@ -244,6 +243,7 @@ fn solve_impl<T: SolveScalar>(
     gpu_tau: &Tensor<CudaRuntime>,
     m: usize,
     n: usize,
+    out_shape: &[usize],
 ) -> Result<Tensor<CudaRuntime>> {
     use crate::algorithm::sparse_linalg::levels::{compute_levels_csc_upper, flatten_levels};
 
@@ -258,7 +258,8 @@ fn solve_impl<T: SolveScalar>(
     // ========================================================================
     // Step 1: Copy b into work buffer (GPU-to-GPU)
     // ========================================================================
-    let work = b.clone();
+    // The caller keeps `b`.
+    let work = b.copied_contiguous()?;
     let work_ptr = work.ptr();
 
     let h_ptr = gpu_h.ptr();
@@ -358,7 +359,7 @@ fn solve_impl<T: SolveScalar>(
     }
     let inv_perm_gpu = Tensor::<CudaRuntime>::from_slice(&inv_perm, &[n], &device)?;
 
-    let result = Tensor::<CudaRuntime>::zeros(&[n], dtype, &device)?;
+    let result = Tensor::<CudaRuntime>::zeros(out_shape, dtype, &device)?;
     unsafe {
         T::launch_perm(
             context,

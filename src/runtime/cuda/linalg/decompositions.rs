@@ -17,6 +17,7 @@ pub fn lu_decompose_impl(
     client: &CudaClient,
     a: &Tensor<CudaRuntime>,
 ) -> Result<LuDecomposition<CudaRuntime>> {
+    let a = &a.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
     let (m, n) = validate_matrix_2d(a.shape())?;
     let k = m.min(n);
@@ -98,6 +99,7 @@ pub fn cholesky_decompose_impl(
     client: &CudaClient,
     a: &Tensor<CudaRuntime>,
 ) -> Result<CholeskyDecomposition<CudaRuntime>> {
+    let a = &a.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
     let n = validate_square_matrix(a.shape())?;
     let dtype = a.dtype();
@@ -158,6 +160,7 @@ pub fn qr_decompose_internal(
     a: &Tensor<CudaRuntime>,
     thin: bool,
 ) -> Result<QrDecomposition<CudaRuntime>> {
+    let a = &a.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
     let (m, n) = validate_matrix_2d(a.shape())?;
     let k = m.min(n);

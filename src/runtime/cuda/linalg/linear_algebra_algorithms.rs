@@ -2,10 +2,7 @@
 
 use super::super::CudaRuntime;
 use super::super::client::CudaClient;
-use super::{
-    advanced_decompositions, banded, decompositions, eig_general, eig_symmetric, matrix_ops, schur,
-    solvers, statistics, svd,
-};
+use super::{banded, decompositions, matrix_ops, solvers, statistics};
 use crate::algorithm::linalg::{
     CholeskyDecomposition, ComplexSchurDecomposition, EigenDecomposition,
     GeneralEigenDecomposition, GeneralizedSchurDecomposition, LinearAlgebraAlgorithms, LstsqResult,
@@ -147,7 +144,7 @@ impl LinearAlgebraAlgorithms<CudaRuntime> for CudaClient {
     }
 
     fn svd_decompose(&self, a: &Tensor<CudaRuntime>) -> Result<SvdDecomposition<CudaRuntime>> {
-        svd::svd_decompose_impl(self, a)
+        impl_generic::dense::svd_impl(self, a)
     }
 
     fn pinverse(&self, a: &Tensor<CudaRuntime>, rcond: Option<f64>) -> Result<Tensor<CudaRuntime>> {
@@ -170,25 +167,25 @@ impl LinearAlgebraAlgorithms<CudaRuntime> for CudaClient {
         &self,
         a: &Tensor<CudaRuntime>,
     ) -> Result<EigenDecomposition<CudaRuntime>> {
-        eig_symmetric::eig_decompose_symmetric_impl(self, a)
+        impl_generic::dense::eig_symmetric_impl(self, a)
     }
 
     fn schur_decompose(&self, a: &Tensor<CudaRuntime>) -> Result<SchurDecomposition<CudaRuntime>> {
-        schur::schur_decompose_impl(self, a)
+        impl_generic::dense::schur_impl(self, a)
     }
 
     fn eig_decompose(
         &self,
         a: &Tensor<CudaRuntime>,
     ) -> Result<GeneralEigenDecomposition<CudaRuntime>> {
-        eig_general::eig_decompose_impl(self, a)
+        impl_generic::dense::eig_impl(self, a)
     }
 
     fn rsf2csf(
         &self,
         schur: &SchurDecomposition<CudaRuntime>,
     ) -> Result<ComplexSchurDecomposition<CudaRuntime>> {
-        advanced_decompositions::rsf2csf_impl(self, schur)
+        impl_generic::dense::rsf2csf_impl(self, schur)
     }
 
     fn qz_decompose(
@@ -196,10 +193,10 @@ impl LinearAlgebraAlgorithms<CudaRuntime> for CudaClient {
         a: &Tensor<CudaRuntime>,
         b: &Tensor<CudaRuntime>,
     ) -> Result<GeneralizedSchurDecomposition<CudaRuntime>> {
-        advanced_decompositions::qz_decompose_impl(self, a, b)
+        impl_generic::dense::qz_impl(self, a, b)
     }
 
     fn polar_decompose(&self, a: &Tensor<CudaRuntime>) -> Result<PolarDecomposition<CudaRuntime>> {
-        advanced_decompositions::polar_decompose_impl(self, a)
+        impl_generic::dense::polar_impl(self, a)
     }
 }

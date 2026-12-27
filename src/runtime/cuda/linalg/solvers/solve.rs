@@ -16,6 +16,7 @@ pub fn solve_impl(
     a: &Tensor<CudaRuntime>,
     b: &Tensor<CudaRuntime>,
 ) -> Result<Tensor<CudaRuntime>> {
+    let b = &b.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
     if a.dtype() != b.dtype() {
         return Err(Error::DTypeMismatch {

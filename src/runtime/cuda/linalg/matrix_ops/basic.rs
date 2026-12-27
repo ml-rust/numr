@@ -176,6 +176,7 @@ pub fn det_impl(client: &CudaClient, a: &Tensor<CudaRuntime>) -> Result<Tensor<C
 
 /// Matrix trace (sum of diagonal elements)
 pub fn trace_impl(client: &CudaClient, a: &Tensor<CudaRuntime>) -> Result<Tensor<CudaRuntime>> {
+    let a = &a.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
     let (m, n) = validate_matrix_2d(a.shape())?;
     let min_dim = m.min(n);
@@ -212,6 +213,7 @@ pub fn trace_impl(client: &CudaClient, a: &Tensor<CudaRuntime>) -> Result<Tensor
 
 /// Extract diagonal elements
 pub fn diag_impl(client: &CudaClient, a: &Tensor<CudaRuntime>) -> Result<Tensor<CudaRuntime>> {
+    let a = &a.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
     let (m, n) = validate_matrix_2d(a.shape())?;
     let min_dim = m.min(n);
@@ -245,6 +247,7 @@ pub fn diag_impl(client: &CudaClient, a: &Tensor<CudaRuntime>) -> Result<Tensor<
 
 /// Create diagonal matrix from vector
 pub fn diagflat_impl(client: &CudaClient, a: &Tensor<CudaRuntime>) -> Result<Tensor<CudaRuntime>> {
+    let a = &a.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
 
     // Input must be 1D

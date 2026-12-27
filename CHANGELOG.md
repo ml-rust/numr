@@ -14,6 +14,10 @@ version. Every later entry is a delta against the one below it.
 
 ## [Unreleased]
 
+### Breaking
+
+- `algorithm::linalg::matrix_functions_core` and the raw launchers of the Schur, eigenvalue, QZ, SVD and matrix function kernels are gone. Call the methods on the client.
+
 ### Added
 
 - `Runtime::fill` writes one element many times over. A custom runtime can keep the default.
@@ -30,6 +34,9 @@ version. Every later entry is a delta against the one below it.
 - `sparse_lu_cuda` and `sparse_lu_wgpu` refuse a symbolic analysis without room for all fill, and a zero pivot unless a diagonal shift is given.
 - `QrOptions::rank_tolerance` is a share of the largest column, where it was an absolute number.
 - `colamd` orders by the fill each column causes, and QR factors of a grid matrix have less than half of their former entries.
+- `skew` and `kurtosis` on the CPU use `correction` when they reduce every dimension, where it was ignored, and `kurtosis` of two or three numbers is no longer 0.
+- `histogram` on a GPU needs memory for its input and its bins, where it needed one number for every element in every bin.
+- `funm` spreads equal eigenvalues further apart, which makes its result more accurate.
 - The sparse column kernels for CUDA read their scale and pivot from device memory. Pass a device address.
 
 ### Fixed
@@ -39,6 +46,11 @@ version. Every later entry is a delta against the one below it.
 - Linear algebra, special function, sparse and `unique` operations on the CPU accept transposed and sliced tensors instead of panicking.
 - `betainc` and `betaincinv` on the CPU accept `F16`, `BF16` and the `FP8` types instead of panicking.
 - `histogram` finds the range of data that lie very close together or repeat one very large value.
+- `median`, `mode`, `quantile`, `histogram` and `meshgrid` accept transposed and sliced tensors.
+- `quantile` and `median` along one dimension work on CUDA, where a tensor of two or more dimensions was refused.
+- `quantile` on WebGPU follows its interpolation argument, where it was always linear.
+- `quantile` that lands on an infinity returns it instead of NaN.
+- `skew` and `kurtosis` of small numbers are right, where they came out close to zero.
 - `solve` on the CPU refuses a right-hand side of more than two axes, where it ignored the extra axes.
 - Convolutions refuse a kernel of size zero, and strides, dilations and paddings too large for a 32-bit integer.
 - `rms_norm` and `layer_norm` refuse a scalar input instead of panicking.
@@ -50,10 +62,15 @@ version. Every later entry is a delta against the one below it.
 - `schur_decompose`, `eig_decompose`, `rsf2csf` and `qz_decompose` on the CPU return a true decomposition of matrices with complex or repeated eigenvalues, where the factors did not multiply back to the input.
 - `expm`, `logm`, `sqrtm`, `signm` and `fractional_matrix_power` on the CPU are exact to rounding for every matrix they accept, where complex or close eigenvalues gave wrong answers.
 - `svd_decompose` on the CPU returns orthonormal singular vectors for a rank deficient matrix.
+- `schur_decompose`, `eig_decompose`, `rsf2csf`, `qz_decompose`, `polar_decompose`, `expm`, `logm`, `sqrtm`, `signm` and `fractional_matrix_power` on CUDA and WebGPU return the same true answers as the CPU, where most matrices gave wrong ones.
+- `svd_decompose` on CUDA and WebGPU returns orthonormal singular vectors for a rank deficient matrix, where some were zero.
+- `solve`, `inverse`, `det`, `qr_decompose` and `cond` on CUDA and WebGPU accept matrices with small elements, where they counted as singular.
+- Linear algebra on CUDA and WebGPU reads transposed and sliced tensors correctly, where the answers were wrong without an error.
 - `matrix_rank` on the CPU counts singular values, where some matrices had too low a rank.
 - `solve`, `inverse`, `qr_decompose`, `eig_decompose_symmetric` and `cond` on the CPU judge a matrix by its own scale, where one with small elements counted as singular or zero.
 - Sparse LU on the CPU returns true factors when rows are swapped, where the factors and the solution were wrong.
 - Sparse LU on CUDA and WebGPU returns true factors, where only diagonal matrices were right and WebGPU failed outright.
+- Sparse QR solves on CUDA and WebGPU leave the right-hand side alone, where they overwrote it.
 - Sparse LU and QR solves on the CPU read a matrix of right-hand sides by column, where the numbers were mixed up or left out.
 - Sparse QR on the CPU finds the smallest residual when some columns depend on others.
 - `colamd` lists every column of a matrix with fewer columns than rows, where it left some out and QR panicked.

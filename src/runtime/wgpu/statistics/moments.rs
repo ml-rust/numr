@@ -1,11 +1,13 @@
-//! Higher-order moment statistics for WebGPU runtime (skewness, kurtosis)
+//! Higher-order moment statistics (skewness, kurtosis) on WebGPU.
 
 use crate::error::Result;
-use crate::runtime::common::statistics_common;
+use crate::runtime::common::statistics_composite::{
+    kurtosis_composite, skew_composite, statistics_dtype,
+};
 use crate::runtime::wgpu::{WgpuClient, WgpuRuntime};
 use crate::tensor::Tensor;
 
-/// Compute skewness (third standardized moment) using composition.
+/// Skewness (third standardized moment) over `dims`, all when empty.
 pub fn skew_impl(
     client: &WgpuClient,
     a: &Tensor<WgpuRuntime>,
@@ -13,10 +15,11 @@ pub fn skew_impl(
     keepdim: bool,
     correction: usize,
 ) -> Result<Tensor<WgpuRuntime>> {
-    statistics_common::skew_composite(client, a, dims, keepdim, correction)
+    let work = statistics_dtype(a.dtype(), false);
+    skew_composite(client, a, dims, keepdim, correction, work)
 }
 
-/// Compute kurtosis (fourth standardized moment, excess) using composition.
+/// Excess kurtosis (fourth standardized moment less 3) over `dims`, all when empty.
 pub fn kurtosis_impl(
     client: &WgpuClient,
     a: &Tensor<WgpuRuntime>,
@@ -24,5 +27,6 @@ pub fn kurtosis_impl(
     keepdim: bool,
     correction: usize,
 ) -> Result<Tensor<WgpuRuntime>> {
-    statistics_common::kurtosis_composite(client, a, dims, keepdim, correction)
+    let work = statistics_dtype(a.dtype(), false);
+    kurtosis_composite(client, a, dims, keepdim, correction, work)
 }

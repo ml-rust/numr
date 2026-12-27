@@ -15,16 +15,12 @@
 //!
 //! Operations use native WGSL compute shaders running entirely on the GPU.
 
-mod advanced_decompositions;
 mod banded;
 mod helpers;
 
 mod decompositions;
-mod eig_general;
-mod eig_symmetric;
-mod matrix_functions;
+mod dense;
 mod matrix_ops;
-mod schur;
 mod solvers;
 mod statistics;
 mod svd;

@@ -1,10 +1,7 @@
 //! `LinearAlgebraAlgorithms` impl for `WgpuClient`.
 
 use super::super::{WgpuClient, WgpuRuntime};
-use super::{
-    advanced_decompositions, banded, decompositions, eig_general, eig_symmetric, matrix_ops, schur,
-    solvers, statistics, svd,
-};
+use super::{banded, decompositions, matrix_ops, solvers, statistics, svd};
 use crate::algorithm::linalg::{
     CholeskyDecomposition, ComplexSchurDecomposition, EigenDecomposition,
     GeneralEigenDecomposition, GeneralizedSchurDecomposition, LinearAlgebraAlgorithms, LstsqResult,
@@ -131,7 +128,7 @@ impl LinearAlgebraAlgorithms<WgpuRuntime> for WgpuClient {
     }
 
     fn svd_decompose(&self, a: &Tensor<WgpuRuntime>) -> Result<SvdDecomposition<WgpuRuntime>> {
-        svd::svd_decompose(self, a)
+        impl_generic::dense::svd_impl(self, a)
     }
 
     fn pinverse(&self, a: &Tensor<WgpuRuntime>, rcond: Option<f64>) -> Result<Tensor<WgpuRuntime>> {
@@ -154,28 +151,28 @@ impl LinearAlgebraAlgorithms<WgpuRuntime> for WgpuClient {
         &self,
         a: &Tensor<WgpuRuntime>,
     ) -> Result<EigenDecomposition<WgpuRuntime>> {
-        eig_symmetric::eig_decompose_symmetric(self, a)
+        impl_generic::dense::eig_symmetric_impl(self, a)
     }
 
     fn schur_decompose(
         &self,
         a: &Tensor<WgpuRuntime>,
     ) -> Result<crate::algorithm::linalg::SchurDecomposition<WgpuRuntime>> {
-        schur::schur_decompose(self, a)
+        impl_generic::dense::schur_impl(self, a)
     }
 
     fn eig_decompose(
         &self,
         a: &Tensor<WgpuRuntime>,
     ) -> Result<GeneralEigenDecomposition<WgpuRuntime>> {
-        eig_general::eig_decompose(self, a)
+        impl_generic::dense::eig_impl(self, a)
     }
 
     fn rsf2csf(
         &self,
         schur: &crate::algorithm::linalg::SchurDecomposition<WgpuRuntime>,
     ) -> Result<ComplexSchurDecomposition<WgpuRuntime>> {
-        advanced_decompositions::rsf2csf(self, schur)
+        impl_generic::dense::rsf2csf_impl(self, schur)
     }
 
     fn qz_decompose(
@@ -183,11 +180,11 @@ impl LinearAlgebraAlgorithms<WgpuRuntime> for WgpuClient {
         a: &Tensor<WgpuRuntime>,
         b: &Tensor<WgpuRuntime>,
     ) -> Result<GeneralizedSchurDecomposition<WgpuRuntime>> {
-        advanced_decompositions::qz_decompose(self, a, b)
+        impl_generic::dense::qz_impl(self, a, b)
     }
 
     fn polar_decompose(&self, a: &Tensor<WgpuRuntime>) -> Result<PolarDecomposition<WgpuRuntime>> {
-        advanced_decompositions::polar_decompose(self, a)
+        impl_generic::dense::polar_impl(self, a)
     }
 
     fn triu(&self, a: &Tensor<WgpuRuntime>, diagonal: i64) -> Result<Tensor<WgpuRuntime>> {

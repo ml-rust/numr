@@ -55,7 +55,7 @@ fn lu_decompose_f32() {
 
         // Check for singularity
         let pivot = lu_matrix[col * n + col];
-        if (abs(pivot) < 1e-10) {
+        if (!(abs(pivot) > 0.0)) {
             atomicStore(&lu_singular_flag, 1);
             return;
         }
@@ -166,44 +166,27 @@ fn qr_decompose_f32() {
             qr_workspace[base + i] = 0.0;
         }
 
-        // Compute norm of column below diagonal
+        // The column from the diagonal on, divided by its largest element so that
+        // its squares neither overflow nor vanish.
+        var size: f32 = 0.0;
+        for (var i: u32 = col; i < m; i = i + 1u) {
+            size = max(size, abs(qr_r[i * n + col]));
+        }
+        if (size == 0.0) {
+            continue;
+        }
         var norm_sq: f32 = 0.0;
         for (var i: u32 = col; i < m; i = i + 1u) {
-            let val = qr_r[i * n + col];
+            let val = qr_r[i * n + col] / size;
+            qr_workspace[base + i] = val;
             norm_sq = norm_sq + val * val;
         }
-        let norm = sqrt(norm_sq);
 
-        if (norm < 1e-10) {
-            continue;
-        }
-
-        // Compute Householder vector
-        let x0 = qr_r[col * n + col];
-        let sign_x0 = select(-1.0, 1.0, x0 >= 0.0);
-        let alpha = -sign_x0 * norm;
-
-        // v = x - alpha * e1 (stored in workspace)
-        qr_workspace[base + col] = x0 - alpha;
-        for (var i: u32 = col + 1u; i < m; i = i + 1u) {
-            qr_workspace[base + i] = qr_r[i * n + col];
-        }
-
-        // Normalize v
-        var v_norm_sq: f32 = 0.0;
-        for (var i: u32 = col; i < m; i = i + 1u) {
-            v_norm_sq = v_norm_sq + qr_workspace[base + i] * qr_workspace[base + i];
-        }
-
-        if (v_norm_sq < 1e-20) {
-            qr_workspace[base + col] = 0.0;
-            for (var i: u32 = col + 1u; i < m; i = i + 1u) {
-                qr_workspace[base + i] = 0.0;
-            }
-            continue;
-        }
-
-        let v_norm = sqrt(v_norm_sq);
+        // Householder vector: v = x + sign(x0) |x| e1, at unit length
+        let x0 = qr_workspace[base + col];
+        let v0 = x0 + select(-1.0, 1.0, x0 >= 0.0) * sqrt(norm_sq);
+        qr_workspace[base + col] = v0;
+        let v_norm = sqrt(norm_sq - x0 * x0 + v0 * v0);
         for (var i: u32 = col; i < m; i = i + 1u) {
             qr_workspace[base + i] = qr_workspace[base + i] / v_norm;
         }

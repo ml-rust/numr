@@ -123,7 +123,7 @@ where
 
     // Now we need to set the last column of companion to last_col
     // Reshape last_col to [degree, 1] for column assignment
-    let last_col_2d = last_col.reshape(&[degree, 1])?;
+    let last_col_2d = last_col.contiguous()?.reshape(&[degree, 1])?;
 
     // Create column indices (all pointing to last column = degree-1)
     let col_indices = Tensor::full_scalar(&[degree], index_dtype, (degree - 1) as f64, device)?;

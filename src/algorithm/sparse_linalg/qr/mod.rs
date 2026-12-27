@@ -58,3 +58,23 @@ pub use cuda::{sparse_qr_cuda, sparse_qr_simple_cuda, sparse_qr_solve_cuda};
 // Re-export WebGPU implementations
 #[cfg(feature = "wgpu")]
 pub use wgpu::{sparse_qr_simple_wgpu, sparse_qr_solve_wgpu, sparse_qr_wgpu};
+
+/// The shape of the solution for a right-hand side of shape `b`, which the GPU
+/// solves take one of at a time.
+#[cfg(any(feature = "cuda", feature = "wgpu"))]
+fn one_solution_shape(
+    b: &[usize],
+    m: usize,
+    n: usize,
+    several: &'static str,
+) -> crate::error::Result<Vec<usize>> {
+    match *b {
+        [rows] if rows == m => Ok(vec![n]),
+        [rows, 1] if rows == m => Ok(vec![n, 1]),
+        [rows, _] if rows == m => Err(crate::error::Error::NotImplemented { feature: several }),
+        _ => Err(crate::error::Error::ShapeMismatch {
+            expected: vec![m],
+            got: b.to_vec(),
+        }),
+    }
+}

@@ -2,8 +2,8 @@
 
 use super::super::CudaRuntime;
 use super::super::client::CudaClient;
-use super::matrix_functions;
 use crate::algorithm::linalg::MatrixFunctionsAlgorithms;
+use crate::algorithm::linalg::impl_generic::matrix_functions;
 use crate::error::Result;
 use crate::tensor::Tensor;
 
@@ -29,7 +29,7 @@ impl MatrixFunctionsAlgorithms<CudaRuntime> for CudaClient {
         a: &Tensor<CudaRuntime>,
         p: f64,
     ) -> Result<Tensor<CudaRuntime>> {
-        matrix_functions::fractional_matrix_power_impl(self, a, p)
+        matrix_functions::power_impl(self, a, p)
     }
 
     fn funm<F>(&self, a: &Tensor<CudaRuntime>, f: F) -> Result<Tensor<CudaRuntime>>

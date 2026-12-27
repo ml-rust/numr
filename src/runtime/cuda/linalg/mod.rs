@@ -6,18 +6,13 @@
 //!
 //! Native CUDA kernels are used - NO cuSOLVER dependency.
 
-mod advanced_decompositions;
 mod banded;
 mod decompositions;
-mod eig_general;
-mod eig_symmetric;
+mod dense;
 pub(crate) mod helpers;
-mod matrix_functions;
 mod matrix_ops;
-mod schur;
 mod solvers;
 mod statistics;
-mod svd;
 mod tensor_decompose;
 
 mod linear_algebra_algorithms;

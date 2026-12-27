@@ -14,6 +14,8 @@ pub fn kron_impl(
     a: &Tensor<CudaRuntime>,
     b: &Tensor<CudaRuntime>,
 ) -> Result<Tensor<CudaRuntime>> {
+    let a = &a.contiguous()?;
+    let b = &b.contiguous()?;
     crate::algorithm::linalg::validate_linalg_dtype(a.dtype())?;
     if a.dtype() != b.dtype() {
         return Err(Error::DTypeMismatch {
@@ -69,6 +71,8 @@ pub fn khatri_rao_impl(
     a: &Tensor<CudaRuntime>,
     b: &Tensor<CudaRuntime>,
 ) -> Result<Tensor<CudaRuntime>> {
+    let a = &a.contiguous()?;
+    let b = &b.contiguous()?;
     crate::algorithm::linalg::validate_linalg_dtype(a.dtype())?;
     if a.dtype() != b.dtype() {
         return Err(Error::DTypeMismatch {

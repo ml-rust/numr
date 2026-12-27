@@ -51,7 +51,7 @@ pub fn histogram_impl(
     }
 
     // Flatten input
-    let flat = a.reshape(&[numel])?;
+    let flat = a.contiguous()?.reshape(&[numel])?;
     let flat_contig = ensure_contiguous(&flat)?;
     let flat_ptr = flat_contig.ptr();
 

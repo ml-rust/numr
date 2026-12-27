@@ -129,7 +129,7 @@ pub fn meshgrid_impl<R: Runtime>(
         let mut reshape_dims = vec![1usize; ndim];
         reshape_dims[i] = t.shape()[0];
 
-        let reshaped = t.reshape(&reshape_dims)?;
+        let reshaped = t.contiguous()?.reshape(&reshape_dims)?;
         let broadcasted = reshaped.broadcast_to(&output_shape)?;
         let materialized = broadcasted.contiguous()?;
 

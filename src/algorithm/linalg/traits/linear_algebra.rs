@@ -440,12 +440,9 @@ pub trait LinearAlgebraAlgorithms<R: Runtime> {
     ///
     /// # Algorithm
     ///
-    /// Uses the Newton iteration for matrix sign function:
     /// 1. Compute SVD: A = U_svd @ S @ V^H
     /// 2. U = U_svd @ V^H (unitary factor)
     /// 3. P = V @ S @ V^H (positive semi-definite factor)
-    ///
-    /// Alternative: Newton iteration X_{k+1} = (X_k + X_k^{-H}) / 2
     ///
     /// # Properties
     ///

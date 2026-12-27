@@ -49,7 +49,7 @@ pub fn mode_impl(
             return Ok((values, counts));
         }
 
-        let flat = a.reshape(&[numel])?;
+        let flat = a.contiguous()?.reshape(&[numel])?;
         return mode_impl(client, &flat, Some(0), keepdim);
     }
 

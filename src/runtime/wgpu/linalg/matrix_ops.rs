@@ -223,6 +223,7 @@ pub fn det(client: &WgpuClient, a: &Tensor<WgpuRuntime>) -> Result<Tensor<WgpuRu
 }
 
 pub fn trace(client: &WgpuClient, a: &Tensor<WgpuRuntime>) -> Result<Tensor<WgpuRuntime>> {
+    let a = &a.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
     let (m, n) = validate_matrix_2d(a.shape())?;
     let min_dim = m.min(n);
@@ -271,6 +272,7 @@ pub fn trace(client: &WgpuClient, a: &Tensor<WgpuRuntime>) -> Result<Tensor<Wgpu
 }
 
 pub fn diag(client: &WgpuClient, a: &Tensor<WgpuRuntime>) -> Result<Tensor<WgpuRuntime>> {
+    let a = &a.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
     let (m, n) = validate_matrix_2d(a.shape())?;
     let min_dim = m.min(n);
@@ -316,6 +318,7 @@ pub fn diag(client: &WgpuClient, a: &Tensor<WgpuRuntime>) -> Result<Tensor<WgpuR
 }
 
 pub fn diagflat(client: &WgpuClient, a: &Tensor<WgpuRuntime>) -> Result<Tensor<WgpuRuntime>> {
+    let a = &a.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
 
     if a.shape().len() != 1 {
@@ -453,16 +456,16 @@ pub fn matrix_norm(
         }
         MatrixNormOrder::Spectral => {
             // Spectral norm is the largest singular value
-            use super::svd::svd_decompose;
-            let svd = svd_decompose(client, a)?;
+            use crate::algorithm::linalg::impl_generic::dense::svd_impl;
+            let svd = svd_impl(client, a)?;
             // S is already sorted descending, so max(S) = s[0] = largest singular value
             // Using max keeps computation on GPU (no transfer needed)
             client.max(&svd.s, &[], false)
         }
         MatrixNormOrder::Nuclear => {
             // Nuclear norm is sum of singular values
-            use super::svd::svd_decompose;
-            let svd = svd_decompose(client, a)?;
+            use crate::algorithm::linalg::impl_generic::dense::svd_impl;
+            let svd = svd_impl(client, a)?;
             client.sum(&svd.s, &[], false)
         }
     }
@@ -474,6 +477,8 @@ pub fn kron(
     a: &Tensor<WgpuRuntime>,
     b: &Tensor<WgpuRuntime>,
 ) -> Result<Tensor<WgpuRuntime>> {
+    let a = &a.contiguous()?;
+    let b = &b.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
     if a.dtype() != b.dtype() {
         return Err(Error::DTypeMismatch {
@@ -543,6 +548,8 @@ pub fn khatri_rao(
     a: &Tensor<WgpuRuntime>,
     b: &Tensor<WgpuRuntime>,
 ) -> Result<Tensor<WgpuRuntime>> {
+    let a = &a.contiguous()?;
+    let b = &b.contiguous()?;
     validate_linalg_dtype(a.dtype())?;
     if a.dtype() != b.dtype() {
         return Err(Error::DTypeMismatch {
