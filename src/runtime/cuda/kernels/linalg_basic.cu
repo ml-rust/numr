@@ -101,10 +101,11 @@ __device__ void matrix_copy_impl(const T* __restrict__ src,
 template<typename T>
 __device__ void scatter_column_impl(const T* __restrict__ vec,
                                     T* __restrict__ matrix,
-                                    unsigned int n, unsigned int col) {
+                                    unsigned int m, unsigned int n_cols,
+                                    unsigned int col) {
     unsigned int row = blockIdx.x * blockDim.x + threadIdx.x;
-    if (row < n) {
-        matrix[row * n + col] = vec[row];
+    if (row < m) {
+        matrix[row * n_cols + col] = vec[row];
     }
 }
 
@@ -339,12 +340,12 @@ __global__ void matrix_copy_f64(const double* src, double* dst, unsigned int n) 
     matrix_copy_impl<double>(src, dst, n);
 }
 
-__global__ void scatter_column_f32(const float* vec, float* matrix, unsigned int n, unsigned int col) {
-    scatter_column_impl<float>(vec, matrix, n, col);
+__global__ void scatter_column_f32(const float* vec, float* matrix, unsigned int m, unsigned int n_cols, unsigned int col) {
+    scatter_column_impl<float>(vec, matrix, m, n_cols, col);
 }
 
-__global__ void scatter_column_f64(const double* vec, double* matrix, unsigned int n, unsigned int col) {
-    scatter_column_impl<double>(vec, matrix, n, col);
+__global__ void scatter_column_f64(const double* vec, double* matrix, unsigned int m, unsigned int n_cols, unsigned int col) {
+    scatter_column_impl<double>(vec, matrix, m, n_cols, col);
 }
 
 __global__ void extract_column_f32(const float* matrix, float* col_out, unsigned int m, unsigned int n_cols, unsigned int col) {
@@ -425,8 +426,8 @@ __global__ void matrix_copy_f16(const __half* src, __half* dst, unsigned int n) 
     matrix_copy_impl<__half>(src, dst, n);
 }
 
-__global__ void scatter_column_f16(const __half* vec, __half* matrix, unsigned int n, unsigned int col) {
-    scatter_column_impl<__half>(vec, matrix, n, col);
+__global__ void scatter_column_f16(const __half* vec, __half* matrix, unsigned int m, unsigned int n_cols, unsigned int col) {
+    scatter_column_impl<__half>(vec, matrix, m, n_cols, col);
 }
 
 __global__ void extract_column_f16(const __half* matrix, __half* col_out, unsigned int m, unsigned int n_cols, unsigned int col) {
@@ -480,8 +481,8 @@ __global__ void matrix_copy_bf16(const __nv_bfloat16* src, __nv_bfloat16* dst, u
     matrix_copy_impl<__nv_bfloat16>(src, dst, n);
 }
 
-__global__ void scatter_column_bf16(const __nv_bfloat16* vec, __nv_bfloat16* matrix, unsigned int n, unsigned int col) {
-    scatter_column_impl<__nv_bfloat16>(vec, matrix, n, col);
+__global__ void scatter_column_bf16(const __nv_bfloat16* vec, __nv_bfloat16* matrix, unsigned int m, unsigned int n_cols, unsigned int col) {
+    scatter_column_impl<__nv_bfloat16>(vec, matrix, m, n_cols, col);
 }
 
 __global__ void extract_column_bf16(const __nv_bfloat16* matrix, __nv_bfloat16* col_out, unsigned int m, unsigned int n_cols, unsigned int col) {

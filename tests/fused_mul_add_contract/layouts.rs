@@ -392,6 +392,7 @@ mod cuda {
         Ok(())
     }
 
+    #[cfg(feature = "cuda-raw-interop")]
     #[test]
     fn fused_operations_reject_strided_rank_beyond_copy_kernel_limit() -> Result<()> {
         let (client, device) = configured_cuda()?;

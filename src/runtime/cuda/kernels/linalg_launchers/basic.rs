@@ -204,13 +204,14 @@ pub unsafe fn launch_matrix_copy(
     Ok(())
 }
 
-/// Scatter vector into a column of a matrix.
+/// Scatter vector into a column of an `m x n_cols` row-major matrix.
 ///
 /// # Safety
 ///
-/// - `vec_ptr` must point to n elements
-/// - `matrix_ptr` must point to n*n matrix
-/// - `col` must be < n
+/// - `vec_ptr` must point to `m` elements
+/// - `matrix_ptr` must point to `m * n_cols` matrix
+/// - `col` must be `< n_cols`
+#[allow(clippy::too_many_arguments)]
 pub unsafe fn launch_scatter_column(
     context: &Arc<CudaContext>,
     stream: &GuardedStream,
@@ -218,7 +219,8 @@ pub unsafe fn launch_scatter_column(
     dtype: DType,
     vec_ptr: u64,
     matrix_ptr: u64,
-    n: usize,
+    m: usize,
+    n_cols: usize,
     col: usize,
 ) -> Result<()> {
     let module = get_or_load_module(context, device_index, kernel_names::LINALG_BASIC_MODULE)?;
@@ -238,16 +240,18 @@ pub unsafe fn launch_scatter_column(
 
     let func = get_kernel_function(&module, func_name)?;
 
-    let grid = elementwise_launch_config(n)?;
+    let grid = elementwise_launch_config(m)?;
     let block = (BLOCK_SIZE, 1, 1);
-    let n_u32 = n as u32;
+    let m_u32 = m as u32;
+    let n_cols_u32 = n_cols as u32;
     let col_u32 = col as u32;
 
     let cfg = launch_config(grid, block, 0);
     let mut builder = stream.launch_builder(&func);
     builder.arg(&vec_ptr);
     builder.arg(&matrix_ptr);
-    builder.arg(&n_u32);
+    builder.arg(&m_u32);
+    builder.arg(&n_cols_u32);
     builder.arg(&col_u32);
 
     unsafe { builder.launch(cfg) }.map_err(|e| {

@@ -286,7 +286,7 @@ fn conv_transpose1d_gemm_chunked_upsample_parity() {
 /// The CPU comparison above proves the value; this one proves the two CUDA
 /// paths agree with each other, so a shared CPU/CUDA convention slip in the
 /// index map cannot hide behind a matching reference.
-#[cfg(feature = "cuda")]
+#[cfg(feature = "cuda-raw-interop")]
 #[test]
 fn conv_transpose1d_gemm_chunked_upsample_matches_direct_kernel() {
     use numr::runtime::Device;

@@ -33,6 +33,7 @@ const STRIDE: usize = 2;
 
 /// The shape's output length under `Valid` padding, no `output_padding`, unit
 /// dilation.
+#[cfg(feature = "cuda-raw-interop")]
 fn output_length() -> usize {
     (INPUT_SHAPE[2] - 1) * STRIDE + WEIGHT_SHAPE[2]
 }
@@ -104,6 +105,7 @@ fn conv_transpose1d_gemm_first_half_upsample_parity() {
 /// The CPU comparison above proves the value; this one proves the two CUDA
 /// paths agree with each other, so a shared CPU/CUDA convention slip in the
 /// fold's index map cannot hide behind a matching reference.
+#[cfg(feature = "cuda-raw-interop")]
 #[test]
 fn conv_transpose1d_gemm_first_half_upsample_matches_direct_kernel() {
     use numr::runtime::Device;

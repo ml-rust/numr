@@ -158,6 +158,7 @@ pub fn solve_impl(
                     x_col_ptr,
                     x_ptr,
                     n,
+                    num_rhs,
                     rhs,
                 )
             };

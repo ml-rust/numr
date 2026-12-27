@@ -29,9 +29,9 @@
 //! kernel runs.
 //!
 //! Run with:
-//!   cd numr && cargo test --features cuda --test cuda_matmul_smallm_bt_parity
+//!   cd numr && cargo test --features cuda-raw-interop --test cuda_matmul_smallm_bt_parity
 
-#![cfg(feature = "cuda")]
+#![cfg(feature = "cuda-raw-interop")]
 
 use numr::dtype::DType;
 use numr::runtime::Device;
