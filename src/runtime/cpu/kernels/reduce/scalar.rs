@@ -29,7 +29,12 @@ pub(super) unsafe fn reduce_kernel_scalar<T: Element>(
                 for r in 0..reduce_size {
                     sum = sum + *a.add(o * reduce_size + r);
                 }
-                *out.add(o) = T::from_f64(sum.to_f64() * scale);
+                *out.add(o) = if T::DTYPE.is_complex() {
+                    // `to_f64` is the magnitude of a complex number.
+                    sum * T::from_f64(scale)
+                } else {
+                    T::from_f64(sum.to_f64() * scale)
+                };
             }
         }
         ReduceOp::Max => {

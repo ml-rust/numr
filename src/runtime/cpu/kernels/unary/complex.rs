@@ -132,8 +132,16 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
                 UnaryOp::Round => mag.round(),
                 UnaryOp::RoundTiesEven => mag.round_ties_even(),
                 UnaryOp::Trunc => mag.trunc(),
-                UnaryOp::Rsqrt => 1.0 / mag.sqrt(),
-                UnaryOp::Cbrt => mag.cbrt(),
+                UnaryOp::Rsqrt => {
+                    // 1 / sqrt(z)
+                    let (sr, si) = complex_sqrt(re, im);
+                    return (sr / mag, -si / mag);
+                }
+                UnaryOp::Cbrt => {
+                    // The principal root, with a third of the angle.
+                    let (sin, cos) = (im.atan2(re) / 3.0).sin_cos();
+                    return (mag.cbrt() * cos, mag.cbrt() * sin);
+                }
                 UnaryOp::Sin => {
                     // sin(a+bi) = sin(a)cosh(b) + i*cos(a)sinh(b)
                     return (re.sin() * im.cosh(), re.cos() * im.sinh());

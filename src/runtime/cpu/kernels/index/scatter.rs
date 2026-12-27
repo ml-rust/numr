@@ -8,6 +8,7 @@ use super::super::scatter_reduce_int::scatter_reduce_int_kernel;
 use super::walk::for_each_indexed;
 use crate::dtype::Element;
 use crate::ops::ScatterReduceOp;
+use crate::runtime::cpu::kernels::wide_acc::mean_from_total;
 
 /// Scatter values into a tensor at positions specified by an index tensor.
 ///
@@ -209,7 +210,7 @@ pub unsafe fn scatter_reduce_kernel<T: Element>(
         let counts_slice = std::slice::from_raw_parts(counts, dst_numel);
         for (elem, &count) in out_slice.iter_mut().zip(counts_slice.iter()) {
             if count > 0 {
-                *elem = T::from_f64(elem.to_f64() / count as f64);
+                *elem = mean_from_total(*elem, count as usize);
             }
         }
     }

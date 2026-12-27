@@ -225,6 +225,19 @@ pub fn int_mean_from_sum<T: Element>(sum: i128, count: usize) -> T {
     T::from_i128_saturating(sum / count.max(1) as i128)
 }
 
+/// `total / count`, for the mean of `count` elements that are not integers.
+///
+/// A real element divides in f64. A complex one divides as it is, because its
+/// `to_f64` is its magnitude.
+#[inline]
+pub(crate) fn mean_from_total<T: Element>(total: T, count: usize) -> T {
+    if T::DTYPE.is_complex() {
+        total / T::from_f64(count as f64)
+    } else {
+        T::from_f64(total.to_f64() / count as f64)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -8,7 +8,7 @@ use crate::ops::{
     AccumulationPrecision, ReduceOp, max_identity, min_identity, reduce_output_shape,
 };
 use crate::runtime::cpu::kernels::Accumulator;
-use crate::runtime::cpu::kernels::wide_acc::{WideAcc, int_mean_from_sum};
+use crate::runtime::cpu::kernels::wide_acc::{WideAcc, int_mean_from_sum, mean_from_total};
 use crate::runtime::cpu::{CpuClient, CpuRuntime};
 use crate::tensor::Tensor;
 
@@ -235,8 +235,7 @@ unsafe fn reduce_multi_dim_fused_native<T: Element>(
 
     if matches!(op, ReduceOp::Mean) {
         for i in 0..out_numel {
-            let scaled = (*output.add(i)).to_f64() / reduce_count as f64;
-            *output.add(i) = T::from_f64(scaled);
+            *output.add(i) = mean_from_total(*output.add(i), reduce_count);
         }
     }
 }

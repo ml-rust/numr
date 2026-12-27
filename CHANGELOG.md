@@ -17,6 +17,7 @@ version. Every later entry is a delta against the one below it.
 ### Added
 
 - WebGPU now supports 64-bit complex tensors in arithmetic with tensors and scalars, `neg`, `square`, `recip`, `exp`, `log`, `sqrt`, `cat` and `stack`.
+- `AccumulationPrecision` is exported, so the reductions that take it can be called from other crates.
 
 ### Fixed
 
@@ -24,6 +25,8 @@ version. Every later entry is a delta against the one below it.
 - Fused convolution with a residual in F16 or BF16 rounds once on hardware without a native kernel, where it lost accuracy when the residual cancelled the output.
 - Complex square roots keep a small real or imaginary part, where it was lost to rounding.
 - Complex `asinh`, `asin`, `acos`, `tan` and `tanh` on the CPU no longer return infinity or NaN for large arguments.
+- The mean, variance, powers, `rsqrt`, `cbrt` and fused multiply-add of complex tensors on the CPU now use the complex values, where they used only the magnitudes.
+- Reductions with an accumulation precision reduce over every dimension when none is given on the CPU, where they returned their input.
 - Complex `acosh` on the CPU returns the principal value for a negative real part.
 - Inverse and orthonormal Fourier transforms of length 512, 2048, 8192 and other odd powers of two above 256 are now scaled on WebGPU.
 - Collective operations over NCCL now accept 64-bit unsigned integers.

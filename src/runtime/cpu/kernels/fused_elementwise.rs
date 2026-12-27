@@ -296,6 +296,15 @@ pub unsafe fn fused_mul_add_scalar_kernel<T: Element>(
         return;
     }
 
+    if T::DTYPE.is_complex() {
+        // `to_f64` is the magnitude of a complex number.
+        let (scale, bias) = (T::from_f64(scale), T::from_f64(bias));
+        for i in 0..len {
+            out_slice[i] = a_slice[i] * scale + bias;
+        }
+        return;
+    }
+
     for i in 0..len {
         let val = a_slice[i].to_f64();
         out_slice[i] = T::from_f64(val * scale + bias);
@@ -330,6 +339,20 @@ unsafe fn fused_ternary_scalar<T: Element, F: Fn(f64, f64, f64) -> f64>(
             if let Some(v) = binary_int_fused_elem(op1, op2, a_slice[i], b_slice[i], c_slice[i]) {
                 out_slice[i] = v;
             }
+        }
+        return;
+    }
+
+    if T::DTYPE.is_complex() {
+        // `to_f64` is the magnitude of a complex number.
+        let apply = |op: BinaryOp, x: T, y: T| match op {
+            BinaryOp::Add => x + y,
+            BinaryOp::Sub => x - y,
+            BinaryOp::Div => x / y,
+            _ => x * y,
+        };
+        for i in 0..len {
+            out_slice[i] = apply(op2, apply(op1, a_slice[i], b_slice[i]), c_slice[i]);
         }
         return;
     }

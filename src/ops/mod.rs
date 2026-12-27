@@ -104,9 +104,11 @@ pub(crate) use matmul_dtype::{validate_gemm_epilogue_dtypes, validate_matmul_bia
 /// it can allocate a correctly typed bias. That makes this part of the public
 /// contract, not an internal detail.
 pub use matmul_dtype::{matmul_output_dtype, matmul_wide_output_dtype};
+/// An argument of `ReduceOps::sum_with_precision` and its siblings.
+pub use reduce::AccumulationPrecision;
 pub(crate) use reduce::{
-    AccumulationPrecision, compute_reduce_strides, max_identity, min_identity,
-    reduce_dim_output_shape, reduce_output_shape,
+    compute_reduce_strides, max_identity, min_identity, reduce_dim_output_shape,
+    reduce_output_shape,
 };
 pub use traits::Fp8MatmulOps;
 pub use traits::{

@@ -386,6 +386,21 @@ pub unsafe fn variance_kernel<T: Element>(
     let total_size = reduce_size;
     let divisor = (total_size.saturating_sub(correction)).max(1) as f64;
 
+    if T::DTYPE.is_complex() {
+        // The mean squared distance to the complex mean, a real number.
+        for out_idx in 0..outer_size * inner_size {
+            let (outer, inner) = (out_idx / inner_size, out_idx % inner_size);
+            let at = |r: usize| *a.add((outer * reduce_size + r) * inner_size + inner);
+            let sum = (0..reduce_size).fold(T::zero(), |sum, r| sum + at(r));
+            let mean = sum / T::from_f64(reduce_size as f64);
+            let squares: f64 = (0..reduce_size)
+                .map(|r| (at(r) - mean).to_f64().powi(2))
+                .sum();
+            *out.add(out_idx) = T::from_f64(squares / divisor);
+        }
+        return;
+    }
+
     for outer in 0..outer_size {
         for inner in 0..inner_size {
             // First pass: compute mean

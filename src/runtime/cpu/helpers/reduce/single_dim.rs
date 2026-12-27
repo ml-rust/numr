@@ -4,7 +4,7 @@ use crate::dispatch_dtype;
 use crate::dtype::Element;
 use crate::error::{Error, Result};
 use crate::ops::{Kernel, ReduceOp, max_identity, min_identity, reduce_output_shape};
-use crate::runtime::cpu::kernels::wide_acc::{WideAcc, int_mean_from_sum};
+use crate::runtime::cpu::kernels::wide_acc::{WideAcc, int_mean_from_sum, mean_from_total};
 use crate::runtime::cpu::{CpuClient, CpuRuntime};
 use crate::tensor::Tensor;
 #[cfg(feature = "rayon")]
@@ -205,7 +205,7 @@ pub(super) unsafe fn reduce_non_last_dim_outer<T: Element>(
         }
 
         if matches!(op, ReduceOp::Mean) {
-            acc = T::from_f64(acc.to_f64() / reduce_size as f64);
+            acc = mean_from_total(acc, reduce_size);
         }
 
         let out_idx = outer * inner_size + inner;

@@ -3,11 +3,14 @@
 
 use numr::dtype::{Complex64, Complex128};
 use numr::error::Result;
-use numr::ops::UnaryOps;
+use numr::ops::{
+    AccumulationPrecision, BinaryOps, IndexingOps, ReduceOps, ScalarOps, ScatterReduceOp,
+    StatisticalOps, UnaryOps,
+};
 use numr::runtime::Runtime;
 use numr::runtime::cpu::{CpuClient, CpuDevice, CpuRuntime};
 use numr::tensor::Tensor;
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::f64::consts::{E, FRAC_PI_2, LN_2, PI};
 
 type Function = fn(&CpuClient, &Tensor<CpuRuntime>) -> Result<Tensor<CpuRuntime>>;
 
@@ -51,6 +54,57 @@ const CASES: &[(&str, Function, [f64; 2], [f64; 2])] = &[
     ("tanh", |c, x| c.tanh(x), [0.0, PI / 4.0], [0.0, 1.0]),
     ("tan", |c, x| c.tan(x), [1.0, 400.0], [0.0, 1.0]),
     ("tan", |c, x| c.tan(x), [PI / 4.0, 0.0], [1.0, 0.0]),
+    ("expm1", |c, x| c.expm1(x), [1e-9, 2e-9], [1e-9, 2e-9]),
+    (
+        "expm1",
+        |c, x| c.expm1(x),
+        [0.0, 1e-3],
+        [-4.999_999_583_333_35e-7, 9.999_998_333_333_417e-4],
+    ),
+    (
+        "expm1",
+        |c, x| c.expm1(x),
+        [1.0, PI],
+        [-1.0 - E, 3.328_935_140_402_784e-16],
+    ),
+    ("log1p", |c, x| c.log1p(x), [1e-9, 2e-9], [1e-9, 2e-9]),
+    (
+        "log1p",
+        |c, x| c.log1p(x),
+        [0.0, 1e-3],
+        [4.999_997_500_001_667e-7, 9.999_996_666_668_667e-4],
+    ),
+    ("log1p", |c, x| c.log1p(x), [-3.0, 0.0], [LN_2, PI]),
+    ("atanh", |c, x| c.atanh(x), [1e-9, 2e-9], [1e-9, 2e-9]),
+    (
+        "atanh",
+        |c, x| c.atanh(x),
+        [0.5, 0.0],
+        [0.549_306_144_334_054_8, 0.0],
+    ),
+    ("atanh", |c, x| c.atanh(x), [1e9, 1.0], [1e-9, FRAC_PI_2]),
+    ("atan", |c, x| c.atan(x), [1e-9, 2e-9], [1e-9, 2e-9]),
+    ("atan", |c, x| c.atan(x), [1.0, 0.0], [PI / 4.0, 0.0]),
+    ("atan", |c, x| c.atan(x), [1.0, 1e9], [FRAC_PI_2, 1e-9]),
+    (
+        "pow 2",
+        |c, x| c.pow_scalar(x, 2.0),
+        [1.0, 2.0],
+        [-3.0, 4.0],
+    ),
+    (
+        "pow 0.5",
+        |c, x| c.pow_scalar(x, 0.5),
+        [3.0, -4.0],
+        [2.0, -1.0],
+    ),
+    (
+        "pow -1",
+        |c, x| c.pow_scalar(x, -1.0),
+        [0.0, 2.0],
+        [0.0, -0.5],
+    ),
+    ("pow 0", |c, x| c.pow_scalar(x, 0.0), [0.0, 0.0], [1.0, 0.0]),
 ];
 
 #[test]
@@ -87,4 +141,80 @@ fn known_values() {
         }
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// Reductions and compound operations against sums over the elements.
+#[test]
+fn reductions_and_compound_operations_keep_the_phase() {
+    let device = CpuDevice::new();
+    let client = CpuRuntime::default_client(&device);
+    let z = Complex128::new;
+    let a = [z(1.0, 2.0), z(-3.0, 1.0), z(0.0, -2.0), z(2.0, 0.5)];
+    let b = [z(2.0, 0.0), z(1.0, 1.0), z(0.0, 1.0), z(-1.0, 0.0)];
+    let tensor = |v: &[Complex128]| Tensor::from_slice(v, &[2, 2], &device).unwrap();
+    let (x, y) = (tensor(&a), tensor(&b));
+    let check = |name: &str, got: Result<Tensor<CpuRuntime>>, want: &[Complex128]| {
+        let got = got.unwrap().to_vec::<Complex128>();
+        assert_eq!(got.len(), want.len(), "{name}");
+        for (g, w) in got.iter().zip(want) {
+            assert!(
+                (*g - *w).magnitude() < 1e-12,
+                "{name}: {got:?}, want {want:?}"
+            );
+        }
+    };
+    let each = |f: fn(Complex128, Complex128) -> Complex128| {
+        a.iter().zip(&b).map(|(a, b)| f(*a, *b)).collect::<Vec<_>>()
+    };
+    let half = z(0.5, 0.0);
+    check("mean", client.mean(&x, &[], false), &[z(0.0, 0.375)]);
+    let columns = [(a[0] + a[2]) * half, (a[1] + a[3]) * half];
+    check("mean 0", client.mean(&x, &[0], false), &columns);
+    let precise = AccumulationPrecision::FP64;
+    let sum = client.sum_with_precision(&x, &[], false, precise);
+    check("sum", sum, &[z(0.0, 1.5)]);
+    check("var", client.var(&x, &[], false, 0), &[z(5.671_875, 0.0)]);
+    let index = Tensor::from_slice(&[0_i32; 4], &[2, 2], &device).unwrap();
+    let mean = client.scatter_reduce(&x, 0, &index, &y, ScatterReduceOp::Mean, false);
+    let mean = mean.and_then(|mean| mean.narrow(0, 0, 1)?.contiguous());
+    let expected = [(b[0] + b[2]) * half, (b[1] + b[3]) * half];
+    check("scattered mean", mean, &expected);
+    // The distances of a pair to its mean are half the pair's distance.
+    let spread = |a: Complex128, b: Complex128| z((a - b).magnitude_squared() / 4.0, 0.0);
+    let rows = [spread(a[0], a[1]), spread(a[2], a[3])];
+    check("var 1", client.var(&x, &[1], false, 0), &rows);
+    check(
+        "a b + a",
+        client.fused_mul_add(&x, &y, &x),
+        &each(|a, b| a * b + a),
+    );
+    check(
+        "(a + b) a",
+        client.fused_add_mul(&x, &y, &x),
+        &each(|a, b| (a + b) * a),
+    );
+    let scaled = client.fused_mul_add_scalar(&x, 2.0, 1.0);
+    let expected = each(|a, _| a * Complex128::new(2.0, 0.0) + Complex128::ONE);
+    check("2 a + 1", scaled, &expected);
+    check(
+        "a ^ b",
+        client.pow(&x, &y),
+        &each(|a, b| (b * a.ln()).exp()),
+    );
+}
+
+/// A sum with a precision over no named dimension is the sum of everything.
+#[test]
+fn precise_reductions_over_all_dimensions() {
+    let device = CpuDevice::new();
+    let client = CpuRuntime::default_client(&device);
+    let x = Tensor::<CpuRuntime>::from_slice(&[1.0_f32, 2.0, 3.0, 4.0], &[2, 2], &device).unwrap();
+    for precision in [AccumulationPrecision::FP64, AccumulationPrecision::FP32] {
+        let sum = client
+            .sum_with_precision(&x, &[], false, precision)
+            .unwrap();
+        assert_eq!(sum.to_vec::<f32>(), [10.0]);
+        let sum = client.sum_with_precision(&x, &[], true, precision).unwrap();
+        assert_eq!(sum.shape(), [1, 1]);
+    }
 }

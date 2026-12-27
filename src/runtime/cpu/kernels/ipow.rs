@@ -20,17 +20,20 @@
 //! gives it an F64 output instead. The tensor-tensor `pow` keeps its integer
 //! output, because an op's output dtype cannot depend on tensor data.
 
-use crate::dtype::Element;
+use crate::dtype::{Complex64, Complex128, DType, Element};
 
 /// `base ** exp` for one element.
 ///
-/// Exact and saturating for integer dtypes, `powf` for every other dtype.
+/// Exact and saturating for integer dtypes, the principal power for complex ones,
+/// and `powf` for every other dtype.
 /// `T::DTYPE` is a per-monomorphization constant, so the branch folds away and
 /// the float dtypes keep their current code.
 #[inline]
 pub fn pow_elem<T: Element>(base: T, exp: T) -> T {
     if T::DTYPE.is_int() {
         ipow_saturating(base, exp)
+    } else if T::DTYPE.is_complex() {
+        complex_pow(base, parts(exp))
     } else {
         T::from_f64(base.to_f64().powf(exp.to_f64()))
     }
@@ -53,7 +56,54 @@ pub fn pow_elem_scalar<T: Element>(base: T, scalar: f64) -> T {
         let exp = crate::runtime::cap_ipow_exponent(scalar) as u128;
         return ipow_from_parts::<T>(base.to_i128(), exp);
     }
+    if T::DTYPE.is_complex() {
+        return complex_pow(base, (scalar, 0.0));
+    }
     T::from_f64(base.to_f64().powf(scalar))
+}
+
+/// The real and imaginary part of a complex element. A real one is its own real part.
+#[inline]
+fn parts<T: Element>(z: T) -> (f64, f64) {
+    match T::DTYPE {
+        DType::Complex64 => {
+            let z: Complex64 = bytemuck::cast(z);
+            (z.re.into(), z.im.into())
+        }
+        DType::Complex128 => {
+            let z: Complex128 = bytemuck::cast(z);
+            (z.re, z.im)
+        }
+        _ => (z.to_f64(), 0.0),
+    }
+}
+
+/// The principal power `base ** exp` of a complex element.
+///
+/// A zero base gives one for a zero exponent, zero for one with a positive real
+/// part, and infinity otherwise, as on CUDA.
+fn complex_pow<T: Element>(base: T, exp: (f64, f64)) -> T {
+    let (re, im) = parts(base);
+    let (p, q) = exp;
+    let power = if (re, im) == (0.0, 0.0) {
+        if exp == (0.0, 0.0) {
+            Complex128::ONE
+        } else if p > 0.0 {
+            Complex128::ZERO
+        } else {
+            Complex128::new(f64::INFINITY, f64::INFINITY)
+        }
+    } else {
+        let (radius, angle) = (re.hypot(im), im.atan2(re));
+        let magnitude = radius.powf(p) * (-q * angle).exp();
+        let (sin, cos) = (p * angle + q * radius.ln()).sin_cos();
+        Complex128::new(magnitude * cos, magnitude * sin)
+    };
+    if T::DTYPE == DType::Complex64 {
+        bytemuck::cast(Complex64::from(power))
+    } else {
+        bytemuck::cast(power)
+    }
 }
 
 /// Integer `base ** exp`, exact then saturated to `T`'s range.

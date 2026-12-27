@@ -16,6 +16,7 @@ use crate::tensor::Tensor;
 use rayon::prelude::*;
 
 use super::common::should_fuse_multi_dim_reduction;
+use super::dispatch::reduce_impl;
 
 /// Reduce implementation with explicit accumulation precision
 pub fn reduce_impl_with_precision(
@@ -28,6 +29,10 @@ pub fn reduce_impl_with_precision(
     op_name: &'static str,
 ) -> Result<Tensor<CpuRuntime>> {
     let dtype = a.dtype();
+    // The accumulators are real, so they would add up the magnitudes of complex numbers.
+    if precision == AccumulationPrecision::Native || dtype.is_complex() {
+        return reduce_impl(client, op, a, dims, keepdim, op_name);
+    }
     let shape = a.shape();
     let ndim = shape.len();
 
@@ -65,8 +70,13 @@ pub fn reduce_impl_with_precision(
         }, op_name);
 
         Ok(out)
+    } else if dims.is_empty() && ndim == 0 {
+        // A scalar has nothing to reduce: every reduction returns its value.
+        ensure_contiguous(a)
     } else if dims.is_empty() {
-        Ok(a.clone())
+        // Empty dims reduce over all dimensions, as without a precision.
+        let all: Vec<usize> = (0..ndim).collect();
+        reduce_impl_with_precision(client, op, a, &all, keepdim, precision, op_name)
     } else if dtype.is_int() && dims.len() > 1 && matches!(op, ReduceOp::Mean) {
         // Same correctness requirement as the native-precision path in
         // `super::reduce_impl`: an integer mean over more than one dim must

@@ -167,6 +167,11 @@ pub unsafe fn reduce_kernel_with_precision<T: Element>(
     outer_size: usize,
     precision: AccumulationPrecision,
 ) {
+    if T::DTYPE.is_complex() {
+        // The accumulators below are real, so they would add up magnitudes.
+        reduce_kernel(op, a, out, reduce_size, outer_size);
+        return;
+    }
     match precision {
         AccumulationPrecision::Native => {
             // Use native type accumulation (existing behavior)
