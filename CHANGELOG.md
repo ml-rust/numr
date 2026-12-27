@@ -12,6 +12,12 @@ version. Every later entry is a delta against the one below it.
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- Fused convolution with a residual in F16 or BF16 rounds once on hardware without a native kernel, where it lost accuracy when the residual cancelled the output.
+
 ## [2.0.0] - 2026-12-27
 
 ### Breaking

@@ -160,3 +160,31 @@ fn test_conv2d_fused_nhwc_equals_nchw_permuted() {
         }
     }
 }
+
+/// A half result rounds once: a residual that cancels the convolution leaves
+/// the exact product, not the rounding error of a rounded convolution.
+#[cfg(feature = "f16")]
+#[test]
+fn test_conv2d_fused_half_residual_rounds_once() {
+    use crate::backend_parity::dtype_helpers::tensor_from_f64;
+    use numr::ops::{Conv2dConfig, ConvActivation, ConvResidual, FusedConvOps, TypeConversionOps};
+
+    let (client, device) = create_cpu_client();
+    for (dtype, ulp) in [(DType::F16, 2f64.powi(-10)), (DType::BF16, 2f64.powi(-7))] {
+        let scalar =
+            |v: f64| tensor_from_f64(&[v], &[1, 1, 1, 1], dtype, &device, &client).unwrap();
+        // (1 + ulp)^2 - (1 + 2 ulp) = ulp^2
+        let (x, minus) = (scalar(1.0 + ulp), scalar(-1.0 - 2.0 * ulp));
+        let residual = ConvResidual {
+            tensor: &minus,
+            scale: 1.0,
+        };
+        let config = Conv2dConfig::new(ConvLayout::Nchw);
+        let y = client
+            .conv2d_fused(&x, &x, None, &config, ConvActivation::None, Some(residual))
+            .unwrap();
+        assert_eq!(y.dtype(), dtype);
+        let y = client.cast(&y, DType::F64).unwrap().to_vec::<f64>();
+        assert_eq!(y, [ulp * ulp], "{dtype:?}");
+    }
+}

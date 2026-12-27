@@ -10,7 +10,7 @@ use crate::ops::conv_fused_common::{
 };
 use crate::ops::traits::{
     ActivationOps, BinaryOps, Conv2dConfig, ConvActivation, ConvLayout, ConvOps, ConvResidual,
-    ScalarOps,
+    ScalarOps, TypeConversionOps,
 };
 use crate::runtime::Runtime;
 use crate::tensor::Tensor;
@@ -30,7 +30,7 @@ pub fn conv2d_fused_impl<R, C>(
 ) -> Result<Tensor<R>>
 where
     R: Runtime<DType = DType>,
-    C: ConvOps<R> + ActivationOps<R> + BinaryOps<R> + ScalarOps<R>,
+    C: ConvOps<R> + ActivationOps<R> + BinaryOps<R> + ScalarOps<R> + TypeConversionOps<R>,
 {
     let params = validate_conv2d_fused(input, weight, bias, config, activation, residual)?;
     compute(
@@ -51,7 +51,7 @@ pub fn conv2d_fused_into_impl<R, C>(
 ) -> Result<()>
 where
     R: Runtime<DType = DType>,
-    C: ConvOps<R> + ActivationOps<R> + BinaryOps<R> + ScalarOps<R>,
+    C: ConvOps<R> + ActivationOps<R> + BinaryOps<R> + ScalarOps<R> + TypeConversionOps<R>,
 {
     let params = validate_conv2d_fused(input, weight, bias, config, activation, residual)?;
     validate_conv2d_fused_out(out, &params, input, weight, bias, activation, residual)?;
@@ -62,6 +62,10 @@ where
 }
 
 /// The math after validation: `residual + scale * act(conv(x, w) + bias)`.
+///
+/// F16 and BF16 with a residual run in F32 and round once at the end, as the
+/// native kernels do. The sum can cancel, and it would then keep the rounding
+/// error of the far larger convolution output.
 fn compute<R, C>(
     client: &C,
     params: &FusedConv2dParams,
@@ -74,7 +78,53 @@ fn compute<R, C>(
 ) -> Result<Tensor<R>>
 where
     R: Runtime<DType = DType>,
-    C: ConvOps<R> + ActivationOps<R> + BinaryOps<R> + ScalarOps<R>,
+    C: ConvOps<R> + ActivationOps<R> + BinaryOps<R> + ScalarOps<R> + TypeConversionOps<R>,
+{
+    let dtype = input.dtype();
+    let half = matches!(dtype, DType::F16 | DType::BF16);
+    let Some(ConvResidual { tensor, scale }) = residual.filter(|_| half) else {
+        return steps(
+            client, params, input, weight, bias, config, activation, residual,
+        );
+    };
+    let wide = |t: &Tensor<R>| client.cast(t, DType::F32);
+    let (tensor, bias) = (wide(tensor)?, bias.map(wide).transpose()?);
+    let slope = match activation {
+        ConvActivation::Prelu(slope) => Some(wide(slope)?),
+        _ => None,
+    };
+    let activation = slope.as_ref().map_or(activation, ConvActivation::Prelu);
+    let residual = Some(ConvResidual {
+        tensor: &tensor,
+        scale,
+    });
+    let y = steps(
+        client,
+        params,
+        &wide(input)?,
+        &wide(weight)?,
+        bias.as_ref(),
+        config,
+        activation,
+        residual,
+    )?;
+    client.cast(&y, dtype)
+}
+
+/// Each step in the dtype of `input`.
+fn steps<R, C>(
+    client: &C,
+    params: &FusedConv2dParams,
+    input: &Tensor<R>,
+    weight: &Tensor<R>,
+    bias: Option<&Tensor<R>>,
+    config: &Conv2dConfig,
+    activation: ConvActivation<'_, R>,
+    residual: Option<ConvResidual<'_, R>>,
+) -> Result<Tensor<R>>
+where
+    R: Runtime<DType = DType>,
+    C: ConvOps<R> + ActivationOps<R> + BinaryOps<R> + ScalarOps<R> + TypeConversionOps<R>,
 {
     let (input_nchw, weight_oihw) = match params.layout {
         ConvLayout::Nchw => (input.clone(), weight.clone()),
