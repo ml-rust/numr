@@ -12,25 +12,27 @@ version. Every later entry is a delta against the one below it.
 
 ---
 
-## [Unreleased]
+## [2.1.0] - 2026-12-27
 
 ### Added
 
-- WebGPU now supports 64-bit complex tensors in arithmetic with tensors and scalars, `neg`, `square`, `recip`, `exp`, `log`, `sqrt`, `cat` and `stack`.
-- `AccumulationPrecision` is exported, so the reductions that take it can be called from other crates.
+- WebGPU now supports 64-bit complex tensors for arithmetic with tensors and scalars, negation, squaring, reciprocals, exponentials, logarithms, square roots, concatenation, and stacking.
+- Accumulation precision settings are now exported so reductions that accept them can be called from other crates.
 
 ### Fixed
 
-- Convolution with a bias in BF16 rounds once on CUDA devices without BF16 tensor cores, where it rounded before adding the bias.
-- Fused convolution with a residual in F16 or BF16 rounds once on hardware without a native kernel, where it lost accuracy when the residual cancelled the output.
-- Complex square roots keep a small real or imaginary part, where it was lost to rounding.
-- Complex `asinh`, `asin`, `acos`, `tan` and `tanh` on the CPU no longer return infinity or NaN for large arguments.
-- The mean, variance, powers, `rsqrt`, `cbrt` and fused multiply-add of complex tensors on the CPU now use the complex values, where they used only the magnitudes.
-- Reductions with an accumulation precision reduce over every dimension when none is given on the CPU, where they returned their input.
-- Complex `acosh` on the CPU returns the principal value for a negative real part.
-- Inverse and orthonormal Fourier transforms of length 512, 2048, 8192 and other odd powers of two above 256 are now scaled on WebGPU.
+- Broadcasted addition, subtraction, multiplication, and division on complex tensors now work on CUDA for both 64-bit and 128-bit complex types.
+- Real-only CPU operations including activations, fused activation multiplies, clamping, two-argument arctangent, softmax, rounding, and scatter-reduce extrema now refuse complex tensors instead of discarding their phase.
+- Convolution with a bias in 16-bit brain float now rounds once on CUDA devices without native tensor cores.
+- Fused convolution with a residual in 16-bit float formats now rounds once on hardware without a native kernel.
+- Complex square roots now preserve small real or imaginary components instead of losing them to rounding.
+- Complex inverse hyperbolic and trigonometric functions on the CPU no longer return infinity or not-a-number for large arguments.
+- Complex means, variances, powers, reciprocal square roots, cube roots, and fused multiply-add on the CPU now use full complex values instead of magnitudes alone.
+- Reductions with an accumulation precision now reduce over every dimension when none is specified on the CPU.
+- Complex inverse hyperbolic cosine on the CPU now returns the principal value for negative real parts.
+- Inverse and orthonormal Fourier transforms for odd powers of two above 256 are now scaled properly on WebGPU.
 - Collective operations over NCCL now accept 64-bit unsigned integers.
-- Reduce-scatter across several machines copies its result on the GPU, where it read GPU addresses as host memory.
+- Multi-machine reduce-scatter now copies its result on the GPU instead of reading GPU addresses as host memory.
 
 ## [2.0.0] - 2026-12-27
 
