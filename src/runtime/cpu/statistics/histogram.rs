@@ -7,6 +7,7 @@ use super::tensor_helpers::{create_bin_edges, tensor_to_f64};
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::ops::ReduceOps;
+use crate::runtime::common::statistics_common::{histogram_data_range, validate_histogram_range};
 use crate::tensor::Tensor;
 
 /// Compute histogram of values.
@@ -43,7 +44,7 @@ pub fn histogram_impl(
     let numel = a.numel();
 
     if numel == 0 {
-        let (min_val, max_val) = range.unwrap_or((0.0, 1.0));
+        let (min_val, max_val) = validate_histogram_range(range.unwrap_or((0.0, 1.0)))?;
         let hist = Tensor::<CpuRuntime>::zeros(&[bins], DType::I64, &client.device)?;
         let edges = create_bin_edges(client, min_val, max_val, bins, dtype)?;
         return Ok((hist, edges));
@@ -55,26 +56,15 @@ pub fn histogram_impl(
     let flat_ptr = flat_contig.ptr();
 
     // Determine range
-    let (min_val, max_val) = if let Some((min, max)) = range {
-        if min >= max {
-            return Err(Error::InvalidArgument {
-                arg: "range",
-                reason: format!("Range min ({}) must be less than max ({})", min, max),
-            });
-        }
-        (min, max)
+    let (min_val, max_val) = if let Some(range) = range {
+        validate_histogram_range(range)?
     } else {
         let min_tensor = client.min(&flat, &[], false)?;
         let max_tensor = client.max(&flat, &[], false)?;
         let min_val = tensor_to_f64(&min_tensor)?;
         let max_val = tensor_to_f64(&max_tensor)?;
 
-        // Handle case where all values are the same
-        if (min_val - max_val).abs() < f64::EPSILON {
-            (min_val - 0.5, max_val + 0.5)
-        } else {
-            (min_val, max_val)
-        }
+        histogram_data_range(min_val, max_val)?
     };
 
     // Create histogram counts tensor

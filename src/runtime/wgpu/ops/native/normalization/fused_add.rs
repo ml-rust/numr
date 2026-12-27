@@ -4,6 +4,7 @@ use super::super::helpers::*;
 use crate::error::{Error, Result};
 use crate::runtime::RuntimeClient;
 use crate::runtime::ensure_contiguous;
+use crate::runtime::last_extent;
 use crate::runtime::wgpu::shaders::fused_add_norm;
 use crate::runtime::wgpu::{WgpuClient, WgpuRuntime};
 use crate::tensor::Tensor;
@@ -38,7 +39,7 @@ pub(crate) fn native_fused_add_rms_norm(
         });
     }
 
-    let hidden_size = shape[shape.len() - 1];
+    let hidden_size = last_extent(shape)?;
     let batch_size: usize = shape[..shape.len() - 1].iter().product();
 
     let input_contig = ensure_contiguous(input)?;
@@ -109,7 +110,7 @@ pub(crate) fn native_fused_add_layer_norm(
         });
     }
 
-    let hidden_size = shape[shape.len() - 1];
+    let hidden_size = last_extent(shape)?;
     let batch_size: usize = shape[..shape.len() - 1].iter().product();
 
     let input_contig = ensure_contiguous(input)?;
@@ -175,7 +176,7 @@ pub(crate) fn native_fused_add_rms_norm_bwd(
         ));
     }
 
-    let hidden_size = shape[shape.len() - 1];
+    let hidden_size = last_extent(shape)?;
     let batch_size: usize = shape[..shape.len() - 1].iter().product();
 
     let grad_contig = ensure_contiguous(grad)?;
@@ -264,7 +265,7 @@ pub(crate) fn native_fused_add_layer_norm_bwd(
         ));
     }
 
-    let hidden_size = shape[shape.len() - 1];
+    let hidden_size = last_extent(shape)?;
     let batch_size: usize = shape[..shape.len() - 1].iter().product();
 
     let grad_contig = ensure_contiguous(grad)?;

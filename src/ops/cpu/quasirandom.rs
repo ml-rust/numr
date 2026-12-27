@@ -1,10 +1,11 @@
 //! CPU implementation of quasi-random sequence operations.
 
 use crate::dtype::DType;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::ops::QuasiRandomOps;
 use crate::ops::common::quasirandom::{
-    validate_halton_params, validate_latin_hypercube_params, validate_sobol_params,
+    validate_halton_params, validate_latin_hypercube_params, validate_point_index_u32,
+    validate_sobol_params,
 };
 use crate::runtime::cpu::{CpuClient, CpuRuntime, kernels};
 use crate::tensor::Tensor;
@@ -21,6 +22,7 @@ impl QuasiRandomOps<CpuRuntime> for CpuClient {
         dtype: DType,
     ) -> Result<Tensor<CpuRuntime>> {
         validate_sobol_params(n_points, dimension, dtype, SUPPORTED_DTYPES, "sobol")?;
+        validate_point_index_u32(skip, n_points, "sobol")?;
 
         let out = Tensor::<CpuRuntime>::empty(&[n_points, dimension], dtype, &self.device)?;
 
@@ -45,6 +47,12 @@ impl QuasiRandomOps<CpuRuntime> for CpuClient {
         dtype: DType,
     ) -> Result<Tensor<CpuRuntime>> {
         validate_halton_params(n_points, dimension, dtype, SUPPORTED_DTYPES, "halton")?;
+        if skip.checked_add(n_points).is_none() {
+            return Err(Error::InvalidArgument {
+                arg: "skip",
+                reason: format!("halton: skip {skip} + n_points {n_points} is too large"),
+            });
+        }
 
         let out = Tensor::<CpuRuntime>::empty(&[n_points, dimension], dtype, &self.device)?;
 

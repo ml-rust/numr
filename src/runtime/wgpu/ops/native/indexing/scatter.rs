@@ -2,6 +2,7 @@
 
 use super::super::helpers::*;
 use crate::error::{Error, Result};
+use crate::ops::common::validate_scatter_extents;
 use crate::runtime::wgpu::shaders::index;
 use crate::runtime::wgpu::shaders::linear_grid::element_count_u32;
 use crate::runtime::wgpu::{WgpuClient, WgpuRuntime};
@@ -38,6 +39,23 @@ pub(crate) fn native_scatter(
             rhs: src.dtype(),
         });
     }
+
+    if indices.shape() != src.shape() {
+        return Err(Error::ShapeMismatch {
+            expected: src.shape().to_vec(),
+            got: indices.shape().to_vec(),
+        });
+    }
+    if src.ndim() != ndim {
+        return Err(Error::ShapeMismatch {
+            expected: shape.to_vec(),
+            got: src.shape().to_vec(),
+        });
+    }
+
+    // Off the scatter axis, every source coordinate must address the
+    // destination.
+    validate_scatter_extents(shape, src.shape(), dim)?;
 
     let a_contig = ensure_contiguous(a)?;
     let indices_i32 = ensure_i32_indices(client, indices)?;

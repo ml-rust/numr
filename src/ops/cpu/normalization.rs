@@ -9,6 +9,7 @@ use crate::runtime::cpu::{
     helpers::{dispatch_dtype, ensure_contiguous},
     kernels,
 };
+use crate::runtime::last_extent;
 use crate::tensor::Tensor;
 
 /// NormalizationOps implementation for CPU runtime.
@@ -31,7 +32,7 @@ impl NormalizationOps<CpuRuntime> for CpuClient {
 
         // Weight must be 1D with size matching input's last dimension
         let input_shape = input.shape();
-        let hidden_size = input_shape[input_shape.len() - 1];
+        let hidden_size = last_extent(input_shape)?;
         if weight.shape() != [hidden_size] {
             return Err(Error::ShapeMismatch {
                 expected: vec![hidden_size],
@@ -100,7 +101,7 @@ impl NormalizationOps<CpuRuntime> for CpuClient {
 
         // Weight and bias must be 1D with size matching input's last dimension
         let input_shape = input.shape();
-        let hidden_size = input_shape[input_shape.len() - 1];
+        let hidden_size = last_extent(input_shape)?;
         if weight.shape() != [hidden_size] {
             return Err(Error::ShapeMismatch {
                 expected: vec![hidden_size],
@@ -249,7 +250,7 @@ impl NormalizationOps<CpuRuntime> for CpuClient {
             });
         }
 
-        let hidden_size = input_shape[input_shape.len() - 1];
+        let hidden_size = last_extent(input_shape)?;
         if weight.shape() != [hidden_size] {
             return Err(Error::ShapeMismatch {
                 expected: vec![hidden_size],
@@ -312,7 +313,7 @@ impl NormalizationOps<CpuRuntime> for CpuClient {
             });
         }
 
-        let hidden_size = grad_shape[grad_shape.len() - 1];
+        let hidden_size = last_extent(grad_shape)?;
         if weight.shape() != [hidden_size] {
             return Err(Error::ShapeMismatch {
                 expected: vec![hidden_size],
@@ -378,7 +379,7 @@ impl NormalizationOps<CpuRuntime> for CpuClient {
             });
         }
 
-        let hidden_size = input_shape[input_shape.len() - 1];
+        let hidden_size = last_extent(input_shape)?;
         if weight.shape() != [hidden_size] {
             return Err(Error::ShapeMismatch {
                 expected: vec![hidden_size],
@@ -452,7 +453,7 @@ impl NormalizationOps<CpuRuntime> for CpuClient {
             });
         }
 
-        let hidden_size = grad_shape[grad_shape.len() - 1];
+        let hidden_size = last_extent(grad_shape)?;
         if weight.shape() != [hidden_size] {
             return Err(Error::ShapeMismatch {
                 expected: vec![hidden_size],

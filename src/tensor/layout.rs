@@ -74,7 +74,8 @@ impl Layout {
         // past the outermost dimension is never stored, so it is not computed.
         let mut strides = Strides::from(smallvec::SmallVec::from_elem(1isize, shape.len()));
         for i in (1..shape.len()).rev() {
-            strides[i - 1] = strides[i] * shape[i] as isize;
+            // Saturates only for an empty tensor, which has no element to reach.
+            strides[i - 1] = strides[i].saturating_mul(shape[i] as isize);
         }
         strides
     }
@@ -106,6 +107,10 @@ impl Layout {
     /// Total number of elements
     #[inline]
     pub fn elem_count(&self) -> usize {
+        // The other extents of an empty tensor may be too large to multiply.
+        if self.shape.contains(&0) {
+            return 0;
+        }
         self.shape.iter().product()
     }
 
@@ -210,8 +215,7 @@ impl Layout {
             return None;
         }
 
-        let new_count: usize = new_shape.iter().product();
-        if new_count != self.elem_count() {
+        if checked_elem_count(new_shape)? != self.elem_count() {
             return None;
         }
 
@@ -346,7 +350,7 @@ impl Layout {
         }
 
         let dim_size = self.shape[dim];
-        if start >= dim_size || start + length > dim_size {
+        if start >= dim_size || length > dim_size - start {
             return None;
         }
 
@@ -700,8 +704,22 @@ impl Layout {
             }
         }
 
+        // An element count past `usize` would wrap in every size taken from it.
+        checked_elem_count(target)?;
+
         Some(Self::new(Shape::from(target), new_strides, self.offset))
     }
+}
+
+/// Element count of `shape`, or `None` when it does not fit `usize`. A shape
+/// with a zero extent has none, however long the others are.
+fn checked_elem_count(shape: &[usize]) -> Option<usize> {
+    if shape.contains(&0) {
+        return Some(0);
+    }
+    shape
+        .iter()
+        .try_fold(1usize, |count, &extent| count.checked_mul(extent))
 }
 
 impl fmt::Debug for Layout {

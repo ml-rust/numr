@@ -8,6 +8,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::{Error, Result};
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Extract diagonal
@@ -32,7 +33,7 @@ fn diag_typed<T: Element + LinalgElement>(
     n: usize,
 ) -> Result<Tensor<CpuRuntime>> {
     let device = client.device();
-    let a_data: Vec<T> = a.to_vec();
+    let a_data: Vec<T> = host_vec(&a)?;
 
     let k = m.min(n);
     let mut diag: Vec<T> = vec![T::zero(); k];
@@ -69,7 +70,7 @@ fn diagflat_typed<T: Element + LinalgElement>(
 ) -> Result<Tensor<CpuRuntime>> {
     let device = client.device();
     let n = a.shape()[0];
-    let a_data: Vec<T> = a.to_vec();
+    let a_data: Vec<T> = host_vec(&a)?;
 
     let mut mat: Vec<T> = vec![T::zero(); n * n];
     for i in 0..n {

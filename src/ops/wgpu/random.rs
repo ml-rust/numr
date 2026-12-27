@@ -259,7 +259,13 @@ impl RandomOps<WgpuRuntime> for WgpuClient {
 
         let seed = generate_wgpu_seed();
 
-        let range = (high - low) as u32;
+        let range = high
+            .checked_sub(low)
+            .and_then(|range| u32::try_from(range).ok())
+            .ok_or_else(|| Error::InvalidArgument {
+                arg: "high",
+                reason: format!("randint: the range from {low} to {high} does not fit in 32 bits"),
+            })?;
 
         // Use dtype-specific param struct to ensure correct type handling
         // I32 uses signed low (i32), U32 uses unsigned low (u32)

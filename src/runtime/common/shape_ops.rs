@@ -476,23 +476,10 @@ pub fn validate_roll<R: Runtime>(
     let dim_idx = normalize_dim(dim, ndim).ok_or(Error::InvalidDimension { dim, ndim })?;
     let dim_size = tensor.shape()[dim_idx];
 
-    if dim_size == 0 {
-        return Err(Error::InvalidArgument {
-            arg: "tensor",
-            reason: "cannot roll along dimension of size 0".to_string(),
-        });
-    }
-
-    // Normalize shift to [0, dim_size)
-    let shift = if shift >= 0 {
-        (shift as usize) % dim_size
-    } else {
-        let neg_shift = (-shift) as usize % dim_size;
-        if neg_shift == 0 {
-            0
-        } else {
-            dim_size - neg_shift
-        }
+    // Normalize shift to [0, dim_size). An empty dimension has nothing to move.
+    let shift = match dim_size {
+        0 => 0,
+        _ => shift.rem_euclid(dim_size as isize) as usize,
     };
 
     Ok(RollParams {

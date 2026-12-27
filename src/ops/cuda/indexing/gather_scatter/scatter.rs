@@ -1,6 +1,7 @@
 //! `scatter` and `slice_assign` for the CUDA runtime.
 
 use crate::error::{Error, Result};
+use crate::ops::common::validate_scatter_extents;
 use crate::runtime::cuda::kernels::{launch_copy, launch_scatter, launch_slice_assign};
 use crate::runtime::cuda::{CudaClient, CudaRuntime};
 use crate::runtime::{compute_contiguous_strides, ensure_contiguous};
@@ -43,6 +44,16 @@ pub fn scatter(
             got: src.shape().to_vec(),
         });
     }
+    if src.ndim() != ndim {
+        return Err(Error::ShapeMismatch {
+            expected: a.shape().to_vec(),
+            got: src.shape().to_vec(),
+        });
+    }
+
+    // Off the scatter axis, every source coordinate must address the
+    // destination.
+    validate_scatter_extents(a.shape(), src.shape(), dim)?;
 
     let a_contig = ensure_contiguous(a)?;
     let index_contig = ensure_contiguous(&index_i64)?;
@@ -131,7 +142,10 @@ pub fn slice_assign(
 
     let src_dim_size = src.shape()[dim];
     let dst_dim_size = dst.shape()[dim];
-    if start + src_dim_size > dst_dim_size {
+    if start
+        .checked_add(src_dim_size)
+        .is_none_or(|end| end > dst_dim_size)
+    {
         return Err(Error::InvalidArgument {
             arg: "start",
             reason: format!(

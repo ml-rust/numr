@@ -32,10 +32,11 @@ pub(crate) use common::AllocGuard;
 pub(crate) use common::DefaultAllocator;
 #[cfg(any(feature = "cuda", feature = "wgpu"))]
 pub(crate) use common::compute_contiguous_strides;
+pub(crate) use common::host_vec;
 pub use common::{AllocationStats, Allocator, Graph, NoOpGraph, TrackingAllocator};
 pub(crate) use common::{
-    CopyIntoPlan, cap_ipow_exponent, compute_broadcast_shape, ensure_contiguous, normalize_dim,
-    pow_scalar_output_dtype, row_layout, validate_arange, validate_binary_dtypes,
+    CopyIntoPlan, cap_ipow_exponent, compute_broadcast_shape, ensure_contiguous, last_extent,
+    normalize_dim, pow_scalar_output_dtype, row_layout, validate_arange, validate_binary_dtypes,
     validate_copy_into, validate_eye, validate_host_write, validate_rand_into,
 };
 

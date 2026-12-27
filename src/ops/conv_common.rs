@@ -139,6 +139,54 @@ pub fn validate_bias_length(bias_len: usize, c_out: usize, op: &'static str) -> 
     Ok(())
 }
 
+/// Validates the sizes of one convolved axis, so that the arithmetic on them
+/// cannot overflow and a GPU kernel can hold each in 32 bits.
+///
+/// `kernel_size` must be at least 1. An input may be empty.
+pub fn validate_conv_axis(
+    input_size: usize,
+    kernel_size: usize,
+    stride: usize,
+    dilation: usize,
+    padding: (usize, usize),
+    op: &'static str,
+) -> Result<()> {
+    validate_positive(kernel_size, "weight", op)?;
+    for (arg, value) in [
+        ("input", input_size),
+        ("weight", kernel_size),
+        ("stride", stride),
+        ("dilation", dilation),
+        ("padding", padding.0),
+        ("padding", padding.1),
+    ] {
+        if value > i32::MAX as usize {
+            return Err(Error::InvalidArgument {
+                arg,
+                reason: format!("{op}: {arg} size {value} exceeds {}", i32::MAX),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The explicit padding of a 1D convolution, zero for the modes that compute it.
+pub(crate) fn explicit_padding_1d(padding: PaddingMode) -> (usize, usize) {
+    match padding {
+        PaddingMode::Custom(left, right, _, _) => (left, right),
+        PaddingMode::Valid | PaddingMode::Same => (0, 0),
+    }
+}
+
+/// The explicit padding of `(height, width)` as `(before, after)` pairs, zero
+/// for the modes that compute it.
+fn explicit_padding_2d(padding: PaddingMode) -> [(usize, usize); 2] {
+    match padding {
+        PaddingMode::Custom(top, bottom, left, right) => [(top, bottom), (left, right)],
+        PaddingMode::Valid | PaddingMode::Same => [(0, 0); 2],
+    }
+}
+
 /// Computes output size for a single dimension in convolution.
 ///
 /// output_size = floor((input_size + pad_before + pad_after - dilation * (kernel_size - 1) - 1) / stride + 1)
@@ -314,6 +362,14 @@ pub fn validate_conv1d(
     }
 
     // Compute padding
+    validate_conv_axis(
+        length,
+        kernel_size,
+        stride,
+        dilation,
+        explicit_padding_1d(padding),
+        OP,
+    )?;
     let (pad_left, pad_right) = resolve_padding_1d(padding, length, kernel_size, stride, dilation);
 
     // Compute output size
@@ -387,6 +443,9 @@ pub fn validate_conv2d(
     }
 
     // Compute padding
+    let [pad_h, pad_w] = explicit_padding_2d(padding);
+    validate_conv_axis(height, kernel_h, stride.0, dilation.0, pad_h, OP)?;
+    validate_conv_axis(width, kernel_w, stride.1, dilation.1, pad_w, OP)?;
     let (pad_top, pad_bottom, pad_left, pad_right) =
         resolve_padding_2d(padding, height, width, kernel_h, kernel_w, stride, dilation);
 
@@ -485,6 +544,9 @@ pub fn validate_depthwise_conv2d(
     }
 
     // Compute padding
+    let [pad_h, pad_w] = explicit_padding_2d(padding);
+    validate_conv_axis(height, kernel_h, stride.0, dilation.0, pad_h, OP)?;
+    validate_conv_axis(width, kernel_w, stride.1, dilation.1, pad_w, OP)?;
     let (pad_top, pad_bottom, pad_left, pad_right) =
         resolve_padding_2d(padding, height, width, kernel_h, kernel_w, stride, dilation);
 

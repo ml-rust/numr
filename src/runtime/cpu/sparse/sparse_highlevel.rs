@@ -4,6 +4,7 @@ use super::{CpuClient, CpuRuntime};
 use crate::algorithm::sparse::validate_dtype_match;
 use crate::dtype::Element;
 use crate::error::{Error, Result};
+use crate::runtime::host_vec;
 use crate::sparse::SparseTensor;
 use crate::tensor::Tensor;
 
@@ -192,8 +193,8 @@ pub fn sparse_sum_rows(a: &SparseTensor<CpuRuntime>) -> Result<Tensor<CpuRuntime
     let device = csr.values.device();
 
     crate::dispatch_dtype!(dtype, T => {
-        let row_ptrs: Vec<i64> = csr.row_ptrs.to_vec();
-        let values: Vec<T> = csr.values.to_vec();
+        let row_ptrs: Vec<i64> = host_vec(&csr.row_ptrs)?;
+        let values: Vec<T> = host_vec(&csr.values)?;
         let mut row_sums: Vec<T> = Vec::with_capacity(nrows);
         for row in 0..nrows {
             let start = row_ptrs[row] as usize;
@@ -213,8 +214,8 @@ pub fn sparse_sum_cols(a: &SparseTensor<CpuRuntime>) -> Result<Tensor<CpuRuntime
     let device = csc.values.device();
 
     crate::dispatch_dtype!(dtype, T => {
-        let col_ptrs: Vec<i64> = csc.col_ptrs.to_vec();
-        let values: Vec<T> = csc.values.to_vec();
+        let col_ptrs: Vec<i64> = host_vec(&csc.col_ptrs)?;
+        let values: Vec<T> = host_vec(&csc.values)?;
         let mut col_sums: Vec<T> = Vec::with_capacity(ncols);
         for col in 0..ncols {
             let start = col_ptrs[col] as usize;
@@ -232,7 +233,7 @@ pub fn sparse_nnz_per_row(a: &SparseTensor<CpuRuntime>) -> Result<Tensor<CpuRunt
     let [nrows, _] = csr.shape;
     let device = csr.values.device();
 
-    let row_ptrs: Vec<i64> = csr.row_ptrs.to_vec();
+    let row_ptrs: Vec<i64> = host_vec(&csr.row_ptrs)?;
     let mut nnz_counts: Vec<i64> = Vec::with_capacity(nrows);
     for row in 0..nrows {
         nnz_counts.push(row_ptrs[row + 1] - row_ptrs[row]);
@@ -247,7 +248,7 @@ pub fn sparse_nnz_per_col(a: &SparseTensor<CpuRuntime>) -> Result<Tensor<CpuRunt
     let [_, ncols] = csc.shape;
     let device = csc.values.device();
 
-    let col_ptrs: Vec<i64> = csc.col_ptrs.to_vec();
+    let col_ptrs: Vec<i64> = host_vec(&csc.col_ptrs)?;
     let mut nnz_counts: Vec<i64> = Vec::with_capacity(ncols);
     for col in 0..ncols {
         nnz_counts.push(col_ptrs[col + 1] - col_ptrs[col]);
@@ -264,9 +265,9 @@ pub fn sparse_to_dense(a: &SparseTensor<CpuRuntime>) -> Result<Tensor<CpuRuntime
     let device = csr.values.device();
 
     crate::dispatch_dtype!(dtype, T => {
-        let row_ptrs: Vec<i64> = csr.row_ptrs.to_vec();
-        let col_indices: Vec<i64> = csr.col_indices.to_vec();
-        let values: Vec<T> = csr.values.to_vec();
+        let row_ptrs: Vec<i64> = host_vec(&csr.row_ptrs)?;
+        let col_indices: Vec<i64> = host_vec(&csr.col_indices)?;
+        let values: Vec<T> = host_vec(&csr.values)?;
         let mut dense: Vec<T> = vec![T::zero(); nrows * ncols];
         for row in 0..nrows {
             let start = row_ptrs[row] as usize;
@@ -296,7 +297,7 @@ pub fn dense_to_sparse(a: &Tensor<CpuRuntime>, threshold: f64) -> Result<SparseT
     let device = a.device();
 
     crate::dispatch_dtype!(dtype, T => {
-        let data: Vec<T> = a.to_vec();
+        let data: Vec<T> = host_vec(&a)?;
         let mut row_indices: Vec<i64> = Vec::new();
         let mut col_indices: Vec<i64> = Vec::new();
         let mut values: Vec<T> = Vec::new();

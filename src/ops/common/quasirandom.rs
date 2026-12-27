@@ -203,6 +203,26 @@ pub fn validate_sobol_params(
     Ok(())
 }
 
+/// Validates that every point index `skip + i` for `i < n_points` fits in 32 bits.
+///
+/// A Sobol sequence of [`SOBOL_BITS`] bits repeats after `2^32` points.
+///
+/// # Errors
+///
+/// [`Error::InvalidArgument`] when the last index does not fit.
+pub fn validate_point_index_u32(skip: usize, n_points: usize, op: &'static str) -> Result<u32> {
+    let last = skip.checked_add(n_points.saturating_sub(1));
+    match (u32::try_from(skip), last.map(u32::try_from)) {
+        (Ok(skip), Some(Ok(_))) => Ok(skip),
+        _ => Err(Error::InvalidArgument {
+            arg: "skip",
+            reason: format!(
+                "{op}: skip {skip} + n_points {n_points} exceeds the largest 32-bit point index"
+            ),
+        }),
+    }
+}
+
 /// Validates parameters for Halton sequence generation.
 ///
 /// # Arguments

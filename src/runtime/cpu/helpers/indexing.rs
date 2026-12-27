@@ -7,7 +7,7 @@ use super::super::{CpuClient, CpuRuntime};
 use crate::dispatch_dtype;
 use crate::dtype::DType;
 use crate::error::{Error, Result};
-use crate::ops::common::validate_scatter_extents;
+use crate::ops::common::{validate_gather_extents, validate_scatter_extents};
 use crate::ops::{ScatterReduceOp, TypeConversionOps};
 use crate::runtime::ensure_contiguous;
 use crate::tensor::Tensor;
@@ -136,13 +136,8 @@ pub fn gather_impl(
 
     let index_i64 = normalize_indices_to_i64(client, index)?;
 
-    // Validate index dimensions
-    if index_i64.ndim() != ndim {
-        return Err(Error::ShapeMismatch {
-            expected: shape.to_vec(),
-            got: index_i64.shape().to_vec(),
-        });
-    }
+    // Off the gather axis, every index coordinate must address the input.
+    validate_gather_extents(shape, index_i64.shape(), dim)?;
 
     // Output shape is same as index shape
     let out_shape = index_i64.shape().to_vec();
@@ -207,6 +202,16 @@ pub fn scatter_impl(
             got: index_i64.shape().to_vec(),
         });
     }
+    if src.ndim() != ndim {
+        return Err(Error::ShapeMismatch {
+            expected: shape.to_vec(),
+            got: src.shape().to_vec(),
+        });
+    }
+
+    // Off the scatter axis, every source coordinate must address the
+    // destination.
+    validate_scatter_extents(shape, src.shape(), dim)?;
 
     let a_contig = ensure_contiguous(a)?;
     let index_contig = ensure_contiguous(&index_i64)?;
@@ -834,7 +839,10 @@ pub fn slice_assign_impl(
 
     let src_dim_size = src.shape()[dim];
     let dst_dim_size = dst.shape()[dim];
-    if start + src_dim_size > dst_dim_size {
+    if start
+        .checked_add(src_dim_size)
+        .is_none_or(|end| end > dst_dim_size)
+    {
         return Err(Error::InvalidArgument {
             arg: "start",
             reason: format!(

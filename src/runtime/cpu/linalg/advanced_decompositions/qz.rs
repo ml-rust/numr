@@ -14,6 +14,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::{Error, Result};
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// QZ decomposition for matrix pencil (A, B)
@@ -77,8 +78,8 @@ fn qz_decompose_typed<T: Element + LinalgElement>(
     }
 
     if n == 1 {
-        let s_val: T = a.to_vec::<T>()[0];
-        let t_val: T = b.to_vec::<T>()[0];
+        let s_val: T = host_vec::<T, _>(&a)?[0];
+        let t_val: T = host_vec::<T, _>(&b)?[0];
         let lambda = if t_val.to_f64().abs() > T::epsilon_val() {
             s_val.to_f64() / t_val.to_f64()
         } else if s_val.to_f64() >= 0.0 {
@@ -101,8 +102,8 @@ fn qz_decompose_typed<T: Element + LinalgElement>(
     }
 
     // Copy inputs to working matrices
-    let mut s_data: Vec<T> = a.to_vec();
-    let mut t_data: Vec<T> = b.to_vec();
+    let mut s_data: Vec<T> = host_vec(&a)?;
+    let mut t_data: Vec<T> = host_vec(&b)?;
 
     // Initialize Q and Z as identity matrices
     let mut q_data: Vec<T> = vec![T::zero(); n * n];

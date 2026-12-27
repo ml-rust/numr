@@ -13,6 +13,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::{Error, Result};
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 // ============================================================================
@@ -66,7 +67,7 @@ fn expm_typed<T: Element + LinalgElement>(
     }
 
     if n == 1 {
-        let data: Vec<T> = a.to_vec();
+        let data: Vec<T> = host_vec(&a)?;
         let exp_val = data[0].to_f64().exp();
         return Ok(Tensor::<CpuRuntime>::from_slice(
             &[T::from_f64(exp_val)],
@@ -77,8 +78,8 @@ fn expm_typed<T: Element + LinalgElement>(
 
     // Compute Schur decomposition: A = Z @ T @ Z^T
     let schur = schur_decompose_impl(client, a)?;
-    let z_data: Vec<T> = schur.z.to_vec();
-    let t_data: Vec<T> = schur.t.to_vec();
+    let z_data: Vec<T> = host_vec(&schur.z)?;
+    let t_data: Vec<T> = host_vec(&schur.t)?;
 
     // Convert to f64 for shared algorithm
     let t_f64: Vec<f64> = t_data.iter().map(|x| x.to_f64()).collect();
@@ -135,7 +136,7 @@ fn sqrtm_typed<T: Element + LinalgElement>(
     }
 
     if n == 1 {
-        let data: Vec<T> = a.to_vec();
+        let data: Vec<T> = host_vec(&a)?;
         let val = data[0].to_f64();
         if val < 0.0 {
             return Err(Error::InvalidArgument {
@@ -152,7 +153,7 @@ fn sqrtm_typed<T: Element + LinalgElement>(
 
     // Check for negative real eigenvalues using Schur decomposition
     let schur = schur_decompose_impl(client, a)?;
-    let t_data: Vec<T> = schur.t.to_vec();
+    let t_data: Vec<T> = host_vec(&schur.t)?;
     let eps = T::epsilon_val();
 
     let mut i = 0;
@@ -177,7 +178,7 @@ fn sqrtm_typed<T: Element + LinalgElement>(
     }
 
     // Denman-Beavers iteration using shared f64 algorithm
-    let a_data: Vec<T> = a.to_vec();
+    let a_data: Vec<T> = host_vec(&a)?;
     let a_f64: Vec<f64> = a_data.iter().map(|x| x.to_f64()).collect();
 
     let result_f64 = denman_beavers_iteration(&a_f64, n, eps, SQRTM_MAX_ITER)?;
@@ -274,7 +275,7 @@ fn logm_typed<T: Element + LinalgElement>(
     }
 
     if n == 1 {
-        let data: Vec<T> = a.to_vec();
+        let data: Vec<T> = host_vec(&a)?;
         let val = data[0].to_f64();
         if val <= 0.0 {
             return Err(Error::InvalidArgument {
@@ -293,8 +294,8 @@ fn logm_typed<T: Element + LinalgElement>(
 
     // Compute Schur decomposition: A = Z @ T @ Z^T
     let schur = schur_decompose_impl(client, a)?;
-    let z_data: Vec<T> = schur.z.to_vec();
-    let t_data: Vec<T> = schur.t.to_vec();
+    let z_data: Vec<T> = host_vec(&schur.z)?;
+    let t_data: Vec<T> = host_vec(&schur.t)?;
 
     // Convert to f64
     let t_f64: Vec<f64> = t_data.iter().map(|x| x.to_f64()).collect();
@@ -386,7 +387,7 @@ fn signm_typed<T: Element + LinalgElement>(
     }
 
     if n == 1 {
-        let data: Vec<T> = a.to_vec();
+        let data: Vec<T> = host_vec(&a)?;
         let val = data[0].to_f64();
         if val.abs() < f64::EPSILON {
             return Err(Error::InvalidArgument {
@@ -405,7 +406,7 @@ fn signm_typed<T: Element + LinalgElement>(
     let eps = T::epsilon_val();
 
     // Convert to f64 for computation
-    let a_data: Vec<T> = a.to_vec();
+    let a_data: Vec<T> = host_vec(&a)?;
     let x_f64: Vec<f64> = a_data.iter().map(|x| x.to_f64()).collect();
 
     let result_f64 = newton_sign_iteration(&x_f64, n, eps, SIGNM_MAX_ITER)?;
@@ -506,7 +507,7 @@ fn fractional_matrix_power_typed<T: Element + LinalgElement>(
     }
 
     if n == 1 {
-        let data: Vec<T> = a.to_vec();
+        let data: Vec<T> = host_vec(&a)?;
         let val = data[0].to_f64();
         if val <= 0.0 && p.fract() != 0.0 {
             return Err(Error::InvalidArgument {
@@ -525,7 +526,7 @@ fn fractional_matrix_power_typed<T: Element + LinalgElement>(
 
     // p = -1: Return inverse
     if (p + 1.0).abs() < f64::EPSILON {
-        let data: Vec<T> = a.to_vec();
+        let data: Vec<T> = host_vec(&a)?;
         let data_f64: Vec<f64> = data.iter().map(|x| x.to_f64()).collect();
         let inv = matrix_functions_core::invert_matrix_f64(&data_f64, n, f64::EPSILON).ok_or_else(
             || Error::InvalidArgument {
@@ -549,7 +550,7 @@ fn fractional_matrix_power_typed<T: Element + LinalgElement>(
 
     // General case: A^p = exp(p * log(A))
     let log_a = logm_typed::<T>(client, a, n)?;
-    let log_a_data: Vec<T> = log_a.to_vec();
+    let log_a_data: Vec<T> = host_vec(&log_a)?;
 
     // Scale by p
     let p_log_a: Vec<T> = log_a_data
@@ -582,7 +583,7 @@ fn integer_matrix_power<T: Element + LinalgElement>(
         )?);
     }
 
-    let data: Vec<T> = a.to_vec();
+    let data: Vec<T> = host_vec(&a)?;
     let data_f64: Vec<f64> = data.iter().map(|x| x.to_f64()).collect();
 
     // Handle negative powers
@@ -665,7 +666,7 @@ where
     }
 
     if n == 1 {
-        let data: Vec<T> = a.to_vec();
+        let data: Vec<T> = host_vec(&a)?;
         let val = data[0].to_f64();
         let result = f(val);
         if result.is_nan() || result.is_infinite() {
@@ -683,8 +684,8 @@ where
 
     // Compute Schur decomposition: A = Z @ T @ Z^T
     let schur = schur_decompose_impl(client, a)?;
-    let z_data: Vec<T> = schur.z.to_vec();
-    let t_data: Vec<T> = schur.t.to_vec();
+    let z_data: Vec<T> = host_vec(&schur.z)?;
+    let t_data: Vec<T> = host_vec(&schur.t)?;
 
     // Convert to f64
     let t_f64: Vec<f64> = t_data.iter().map(|x| x.to_f64()).collect();

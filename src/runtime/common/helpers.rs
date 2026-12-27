@@ -180,6 +180,28 @@ pub fn ensure_contiguous<R: Runtime<DType = DType>>(
     }
 }
 
+/// Extent of the last axis of `shape`.
+///
+/// # Errors
+///
+/// [`Error::ShapeMismatch`] for a scalar, which has no axis to work along.
+pub fn last_extent(shape: &[usize]) -> crate::error::Result<usize> {
+    shape.last().copied().ok_or_else(|| Error::ShapeMismatch {
+        expected: vec![1],
+        got: Vec::new(),
+    })
+}
+
+/// The elements of `tensor` on the host in row-major order, whatever its strides.
+///
+/// [`Tensor::to_vec`] panics on a transposed or sliced view. An operation that
+/// works on host data must take its operands through this instead.
+pub(crate) fn host_vec<T: bytemuck::Pod, R: Runtime<DType = DType>>(
+    tensor: &Tensor<R>,
+) -> crate::error::Result<Vec<T>> {
+    ensure_contiguous(tensor)?.try_to_vec()
+}
+
 // ============================================================================
 // Binary Operation Validation
 // ============================================================================

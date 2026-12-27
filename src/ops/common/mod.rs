@@ -46,4 +46,4 @@ pub use image_validation::{
 };
 #[cfg(any(feature = "cuda", feature = "wgpu"))]
 pub use scatter_axes::collapse_scatter_axes;
-pub use scatter_reduce_validation::validate_scatter_extents;
+pub use scatter_reduce_validation::{validate_gather_extents, validate_scatter_extents};

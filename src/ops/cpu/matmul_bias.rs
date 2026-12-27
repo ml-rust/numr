@@ -82,6 +82,12 @@ impl CpuClient {
         // Create output tensor
         let out = Tensor::<CpuRuntime>::empty(&out_shape, dtype, &self.device)?;
 
+        // No batch, row or column: the single-matrix path below would still
+        // read one matrix the operands do not hold.
+        if out.numel() == 0 {
+            return Ok(out);
+        }
+
         let a_ptr = a_contig.ptr();
         let b_ptr = b_contig.ptr();
         let bias_ptr = bias_contig.ptr();

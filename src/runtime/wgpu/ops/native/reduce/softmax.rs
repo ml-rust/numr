@@ -5,6 +5,7 @@
 
 use super::super::helpers::*;
 use crate::error::{Error, Result};
+use crate::ops::activation::validate_softmax_bwd;
 use crate::runtime::ensure_contiguous;
 use crate::runtime::wgpu::shaders::linear_grid::element_count_u32;
 use crate::runtime::wgpu::shaders::reduce;
@@ -138,6 +139,8 @@ pub(crate) fn native_softmax_bwd(
             ndim,
         });
     }
+
+    validate_softmax_bwd(grad, output)?;
 
     // For non-last dimension, permute to last, compute, permute back
     if dim != ndim - 1 {

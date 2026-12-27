@@ -218,8 +218,7 @@ pub fn unique_impl(
         return Tensor::<CpuRuntime>::empty(&[0], dtype, &client.device);
     }
 
-    let a_flat = a.reshape(&[numel])?;
-    let a_contig = ensure_contiguous(&a_flat)?;
+    let a_contig = ensure_contiguous(a)?.reshape(&[numel])?;
 
     // Sort first
     let sorted_tensor = sort_impl(client, &a_contig, 0, false)?;
@@ -263,8 +262,7 @@ pub fn unique_with_counts_impl(
         return Ok((unique, inverse, counts));
     }
 
-    let a_flat = a.reshape(&[numel])?;
-    let a_contig = ensure_contiguous(&a_flat)?;
+    let a_contig = ensure_contiguous(a)?.reshape(&[numel])?;
 
     // Get sort indices
     let sort_indices = argsort_impl(client, &a_contig, 0, false)?;

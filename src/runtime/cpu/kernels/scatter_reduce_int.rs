@@ -17,6 +17,7 @@
 //! src/runtime/cuda/kernels/scatter_reduce.cu, which does the same arithmetic
 //! in `Numr128`.
 
+use super::index::walk::for_each_indexed;
 use super::wide_acc::WideAcc;
 use crate::dtype::Element;
 use crate::ops::ScatterReduceOp;
@@ -75,39 +76,12 @@ pub unsafe fn scatter_reduce_int_kernel<T: Element>(
     // the averaged contributions.
     let mut counts: Vec<u64> = vec![u64::from(include_self); dst_numel];
 
-    let mut out_strides = vec![1usize; ndim];
-    for i in (0..ndim - 1).rev() {
-        out_strides[i] = out_strides[i + 1] * shape[i + 1];
-    }
+    for_each_indexed(indices, shape, index_shape, dim, |element, position| {
+        let Some(dst_offset) = position else {
+            return;
+        };
 
-    let mut idx_strides = vec![1usize; ndim];
-    for i in (0..ndim - 1).rev() {
-        idx_strides[i] = idx_strides[i + 1] * index_shape[i + 1];
-    }
-
-    let total: usize = index_shape.iter().product();
-
-    for src_idx in 0..total {
-        let index_val = *indices.add(src_idx);
-        if index_val < 0 || index_val as usize >= shape[dim] {
-            continue;
-        }
-
-        // The destination position replaces the source's coordinate along `dim`
-        // with the index value, keeping every other coordinate.
-        let mut remaining = src_idx;
-        let mut dst_offset = 0;
-        for d in 0..ndim {
-            let coord = remaining / idx_strides[d];
-            remaining %= idx_strides[d];
-            dst_offset += if d == dim {
-                index_val as usize * out_strides[d]
-            } else {
-                coord * out_strides[d]
-            };
-        }
-
-        let value = (*src.add(src_idx)).to_i128();
+        let value = (*src.add(element)).to_i128();
         acc[dst_offset] = match op {
             ScatterReduceOp::Sum | ScatterReduceOp::Mean => acc[dst_offset].wide_add(value),
             ScatterReduceOp::Prod => acc[dst_offset].wide_mul(value),
@@ -116,7 +90,7 @@ pub unsafe fn scatter_reduce_int_kernel<T: Element>(
             ScatterReduceOp::Min => acc[dst_offset].min(value),
         };
         counts[dst_offset] += 1;
-    }
+    });
 
     for i in 0..dst_numel {
         // Divide once, at the end. A destination nobody scattered into keeps

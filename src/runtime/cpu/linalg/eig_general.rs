@@ -10,6 +10,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::Result;
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// General eigendecomposition for non-symmetric matrices
@@ -55,7 +56,7 @@ fn eig_decompose_typed<T: Element + LinalgElement>(
     }
 
     if n == 1 {
-        let data: Vec<T> = a.to_vec();
+        let data: Vec<T> = host_vec(&a)?;
         return Ok(GeneralEigenDecomposition {
             eigenvalues_real: Tensor::<CpuRuntime>::from_slice(&data, &[1], device)?,
             eigenvalues_imag: Tensor::<CpuRuntime>::from_slice(&[T::zero()], &[1], device)?,
@@ -66,8 +67,8 @@ fn eig_decompose_typed<T: Element + LinalgElement>(
 
     // Step 1: Compute Schur decomposition A = Z @ T @ Z^T
     let schur = schur_decompose_impl(client, a)?;
-    let z_data: Vec<T> = schur.z.to_vec();
-    let t_data: Vec<T> = schur.t.to_vec();
+    let z_data: Vec<T> = host_vec(&schur.z)?;
+    let t_data: Vec<T> = host_vec(&schur.t)?;
 
     // Step 2: Extract eigenvalues from the quasi-triangular Schur form T
     let mut eigenvalues_real = vec![T::zero(); n];

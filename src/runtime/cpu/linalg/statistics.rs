@@ -9,6 +9,7 @@ use crate::dtype::{DType, Element};
 use crate::error::{Error, Result};
 use crate::ops::{BinaryOps, MatmulOps};
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Moore-Penrose pseudo-inverse via SVD: A^+ = V @ diag(1/S) @ U^T
@@ -82,7 +83,7 @@ fn cond_typed<T: Element + LinalgElement>(
 
     // Compute SVD to get singular values
     let svd = svd_decompose_impl(client, a)?;
-    let s_data: Vec<T> = svd.s.to_vec();
+    let s_data: Vec<T> = host_vec(&svd.s)?;
 
     if s_data.is_empty() {
         return Tensor::<CpuRuntime>::from_slice(&[T::from_f64(f64::INFINITY)], &[], device);
@@ -151,7 +152,7 @@ fn cov_typed<T: Element + LinalgElement>(
         return Tensor::<CpuRuntime>::from_slice::<T>(&[], &[0, 0], device);
     }
 
-    let a_data: Vec<T> = a.to_vec();
+    let a_data: Vec<T> = host_vec(&a)?;
     let n_f64 = n_samples as f64;
 
     // Step 1: Compute mean for each feature (column)
@@ -233,7 +234,7 @@ fn corrcoef_typed<T: Element + LinalgElement>(
 
     // Compute covariance matrix (with ddof=1 for sample covariance)
     let cov_tensor = cov_typed::<T>(client, a, n_samples, n_features, Some(1))?;
-    let cov_data: Vec<T> = cov_tensor.to_vec();
+    let cov_data: Vec<T> = host_vec(&cov_tensor)?;
 
     // Extract standard deviations (sqrt of diagonal)
     let mut stds: Vec<f64> = vec![0.0; n_features];

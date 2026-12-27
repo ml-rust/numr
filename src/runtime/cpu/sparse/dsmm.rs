@@ -16,6 +16,7 @@
 use crate::dtype::Element;
 use crate::error::Result;
 use crate::runtime::cpu::{CpuClient, CpuRuntime};
+use crate::runtime::host_vec;
 use crate::sparse::CscData;
 use crate::tensor::Tensor;
 
@@ -50,10 +51,10 @@ fn dsmm_typed<T: Element>(
     n: usize,
     device: &<CpuRuntime as crate::runtime::Runtime>::Device,
 ) -> Result<Tensor<CpuRuntime>> {
-    let a_data: Vec<T> = a.to_vec();
-    let col_ptrs_data: Vec<i64> = csc.col_ptrs.to_vec();
-    let row_indices_data: Vec<i64> = csc.row_indices.to_vec();
-    let b_values: Vec<T> = csc.values.to_vec();
+    let a_data: Vec<T> = host_vec(&a)?;
+    let col_ptrs_data: Vec<i64> = host_vec(&csc.col_ptrs)?;
+    let row_indices_data: Vec<i64> = host_vec(&csc.row_indices)?;
+    let b_values: Vec<T> = host_vec(&csc.values)?;
 
     // Result C [M, N]
     let mut c_data: Vec<T> = vec![T::zero(); m * n];

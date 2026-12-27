@@ -181,7 +181,12 @@ impl RandomOps<CudaRuntime> for CudaClient {
         let out = Tensor::<CudaRuntime>::empty(shape, dtype, &self.device)?;
 
         let seed = next_call_seed();
-        let range = high - low;
+        let range = high
+            .checked_sub(low)
+            .ok_or_else(|| Error::InvalidArgument {
+                arg: "high",
+                reason: format!("randint: the range from {low} to {high} does not fit in 63 bits"),
+            })?;
 
         // Launch native CUDA randint kernel
         unsafe {

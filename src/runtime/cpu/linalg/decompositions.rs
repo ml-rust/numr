@@ -9,6 +9,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::{Error, Result};
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// LU decomposition with partial pivoting (Doolittle algorithm)
@@ -43,7 +44,7 @@ fn lu_decompose_typed<T: Element + LinalgElement>(
     let k = m.min(n);
 
     // Copy input to working buffer (will be modified in-place)
-    let lu_data: Vec<T> = a.to_vec();
+    let lu_data: Vec<T> = host_vec(&a)?;
     let mut lu: Vec<T> = lu_data;
     let mut pivots: Vec<i64> = vec![0; k];
     let mut num_swaps = 0usize;
@@ -130,7 +131,7 @@ fn cholesky_decompose_typed<T: Element + LinalgElement>(
     n: usize,
 ) -> Result<CholeskyDecomposition<CpuRuntime>> {
     let device = client.device();
-    let a_data: Vec<T> = a.to_vec();
+    let a_data: Vec<T> = host_vec(&a)?;
     let mut l: Vec<T> = vec![T::zero(); n * n];
 
     for i in 0..n {
@@ -195,7 +196,7 @@ fn qr_decompose_typed<T: Element + LinalgElement>(
     let k = m.min(n);
 
     // R starts as copy of A
-    let mut r: Vec<T> = a.to_vec();
+    let mut r: Vec<T> = host_vec(&a)?;
 
     // Q starts as identity (m x m or m x k for thin)
     let q_cols = if thin { k } else { m };

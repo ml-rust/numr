@@ -4,6 +4,7 @@ use super::CpuRuntime;
 use crate::algorithm::sparse::validate_sparse_operands;
 use crate::dtype::Element;
 use crate::error::Result;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 pub fn coo_to_csr<T: Element>(
@@ -21,9 +22,9 @@ pub fn coo_to_csr<T: Element>(
     let nnz = values.numel();
     let device = values.device();
 
-    let row_idx: Vec<i64> = row_indices.to_vec();
-    let col_idx: Vec<i64> = col_indices.to_vec();
-    let vals: Vec<T> = values.to_vec();
+    let row_idx: Vec<i64> = host_vec(&row_indices)?;
+    let col_idx: Vec<i64> = host_vec(&col_indices)?;
+    let vals: Vec<T> = host_vec(&values)?;
 
     let mut perm: Vec<usize> = (0..nnz).collect();
     perm.sort_by_key(|&i| (row_idx[i], col_idx[i]));
@@ -66,9 +67,9 @@ pub fn coo_to_csc<T: Element>(
     let nnz = values.numel();
     let device = values.device();
 
-    let row_idx: Vec<i64> = row_indices.to_vec();
-    let col_idx: Vec<i64> = col_indices.to_vec();
-    let vals: Vec<T> = values.to_vec();
+    let row_idx: Vec<i64> = host_vec(&row_indices)?;
+    let col_idx: Vec<i64> = host_vec(&col_indices)?;
+    let vals: Vec<T> = host_vec(&values)?;
 
     let mut perm: Vec<usize> = (0..nnz).collect();
     perm.sort_by_key(|&i| (col_idx[i], row_idx[i]));
@@ -108,7 +109,7 @@ pub fn csr_to_coo<T: Element>(
     let nnz = values.numel();
     let device = values.device();
 
-    let ptrs: Vec<i64> = row_ptrs.to_vec();
+    let ptrs: Vec<i64> = host_vec(&row_ptrs)?;
 
     let mut row_indices = Vec::with_capacity(nnz);
     for row in 0..nrows {
@@ -135,7 +136,7 @@ pub fn csc_to_coo<T: Element>(
     let nnz = values.numel();
     let device = values.device();
 
-    let ptrs: Vec<i64> = col_ptrs.to_vec();
+    let ptrs: Vec<i64> = host_vec(&col_ptrs)?;
 
     let mut col_indices_vec = Vec::with_capacity(nnz);
     for col in 0..ncols {
@@ -162,9 +163,9 @@ pub fn csr_to_csc<T: Element>(
     let nnz = values.numel();
     let device = values.device();
 
-    let row_ptr: Vec<i64> = row_ptrs.to_vec();
-    let col_idx: Vec<i64> = col_indices.to_vec();
-    let vals: Vec<T> = values.to_vec();
+    let row_ptr: Vec<i64> = host_vec(&row_ptrs)?;
+    let col_idx: Vec<i64> = host_vec(&col_indices)?;
+    let vals: Vec<T> = host_vec(&values)?;
 
     let mut col_counts = vec![0usize; ncols];
     for &col in &col_idx {
@@ -211,9 +212,9 @@ pub fn csc_to_csr<T: Element>(
     let nnz = values.numel();
     let device = values.device();
 
-    let col_ptr: Vec<i64> = col_ptrs.to_vec();
-    let row_idx: Vec<i64> = row_indices.to_vec();
-    let vals: Vec<T> = values.to_vec();
+    let col_ptr: Vec<i64> = host_vec(&col_ptrs)?;
+    let row_idx: Vec<i64> = host_vec(&row_indices)?;
+    let vals: Vec<T> = host_vec(&values)?;
 
     let mut row_counts = vec![0usize; nrows];
     for &row in &row_idx {
@@ -264,9 +265,9 @@ pub fn extract_diagonal_csr<T: Element>(
         return Tensor::empty(&[0], values.dtype(), device);
     }
 
-    let row_ptrs_data: Vec<i64> = row_ptrs.to_vec();
-    let col_indices_data: Vec<i64> = col_indices.to_vec();
-    let values_data: Vec<T> = values.to_vec();
+    let row_ptrs_data: Vec<i64> = host_vec(&row_ptrs)?;
+    let col_indices_data: Vec<i64> = host_vec(&col_indices)?;
+    let values_data: Vec<T> = host_vec(&values)?;
 
     let mut diag = vec![T::zero(); n];
     for row in 0..n {

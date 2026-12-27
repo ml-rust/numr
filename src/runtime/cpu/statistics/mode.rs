@@ -7,6 +7,7 @@ use crate::dtype::DType;
 use crate::error::Result;
 use crate::ops::{TypeConversionOps, compute_reduce_strides, reduce_dim_output_shape};
 use crate::runtime::common::statistics_common::compute_mode_strided;
+use crate::runtime::host_vec;
 use crate::runtime::normalize_dim;
 use crate::tensor::Tensor;
 
@@ -77,7 +78,7 @@ pub fn mode_impl(
     // Match on dtype explicitly for type-safe to_vec() conversion
     match dtype {
         DType::F32 => {
-            let sorted_data: Vec<f32> = sorted_contig.to_vec();
+            let sorted_data: Vec<f32> = host_vec(&sorted_contig)?;
             let (mode_values, mode_counts) =
                 compute_mode_strided(&sorted_data, outer_size, reduce_size, inner_size);
             Ok((
@@ -86,7 +87,7 @@ pub fn mode_impl(
             ))
         }
         DType::F64 => {
-            let sorted_data: Vec<f64> = sorted_contig.to_vec();
+            let sorted_data: Vec<f64> = host_vec(&sorted_contig)?;
             let (mode_values, mode_counts) =
                 compute_mode_strided(&sorted_data, outer_size, reduce_size, inner_size);
             Ok((
@@ -95,7 +96,7 @@ pub fn mode_impl(
             ))
         }
         DType::I32 => {
-            let sorted_data: Vec<i32> = sorted_contig.to_vec();
+            let sorted_data: Vec<i32> = host_vec(&sorted_contig)?;
             let (mode_values, mode_counts) =
                 compute_mode_strided(&sorted_data, outer_size, reduce_size, inner_size);
             Ok((
@@ -104,7 +105,7 @@ pub fn mode_impl(
             ))
         }
         DType::I64 => {
-            let sorted_data: Vec<i64> = sorted_contig.to_vec();
+            let sorted_data: Vec<i64> = host_vec(&sorted_contig)?;
             let (mode_values, mode_counts) =
                 compute_mode_strided(&sorted_data, outer_size, reduce_size, inner_size);
             Ok((
@@ -113,7 +114,7 @@ pub fn mode_impl(
             ))
         }
         DType::U32 => {
-            let sorted_data: Vec<u32> = sorted_contig.to_vec();
+            let sorted_data: Vec<u32> = host_vec(&sorted_contig)?;
             let (mode_values, mode_counts) =
                 compute_mode_strided(&sorted_data, outer_size, reduce_size, inner_size);
             Ok((

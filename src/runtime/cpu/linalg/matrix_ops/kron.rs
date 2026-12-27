@@ -8,6 +8,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::{Error, Result};
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Kronecker product: A ⊗ B
@@ -52,8 +53,8 @@ fn kron_typed<T: Element + LinalgElement>(
     n_b: usize,
 ) -> Result<Tensor<CpuRuntime>> {
     let device = client.device();
-    let a_data: Vec<T> = a.to_vec();
-    let b_data: Vec<T> = b.to_vec();
+    let a_data: Vec<T> = host_vec(&a)?;
+    let b_data: Vec<T> = host_vec(&b)?;
 
     let m_out = m_a * m_b;
     let n_out = n_a * n_b;

@@ -8,6 +8,7 @@ use crate::error::{Error, Result};
 use crate::runtime::RuntimeClient;
 use crate::runtime::cpu::jacobi::LinalgElement;
 use crate::runtime::cpu::{CpuClient, CpuRuntime};
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Validate banded system inputs
@@ -18,7 +19,7 @@ fn validate_banded(
     ku: usize,
 ) -> Result<(usize, usize)> {
     let (ab_rows, n) = validate_matrix_2d(ab_shape)?;
-    let expected_rows = kl + ku + 1;
+    let expected_rows = kl.saturating_add(ku).saturating_add(1);
     if ab_rows != expected_rows {
         return Err(Error::ShapeMismatch {
             expected: vec![expected_rows, n],
@@ -103,8 +104,8 @@ fn solve_banded_typed<T: Element + LinalgElement>(
     let ab_contig = ab.contiguous()?;
     let b_contig = b.contiguous()?;
 
-    let ab_data: Vec<T> = ab_contig.to_vec();
-    let b_data: Vec<T> = b_contig.to_vec();
+    let ab_data: Vec<T> = host_vec(&ab_contig)?;
+    let b_data: Vec<T> = host_vec(&b_contig)?;
 
     let band_rows = kl + ku + 1;
 

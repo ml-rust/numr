@@ -9,6 +9,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::{Error, Result};
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Convert real Schur form to complex Schur form
@@ -67,9 +68,9 @@ fn rsf2csf_typed<T: Element + LinalgElement>(
     }
 
     // Copy input to working matrices
-    let mut t_real: Vec<T> = schur.t.to_vec();
+    let mut t_real: Vec<T> = host_vec(&schur.t)?;
     let mut t_imag: Vec<T> = vec![T::zero(); n * n];
-    let mut z_real: Vec<T> = schur.z.to_vec();
+    let mut z_real: Vec<T> = host_vec(&schur.z)?;
     let mut z_imag: Vec<T> = vec![T::zero(); n * n];
 
     // Process 2×2 blocks on the diagonal

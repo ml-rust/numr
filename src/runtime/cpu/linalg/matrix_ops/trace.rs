@@ -8,6 +8,7 @@ use crate::algorithm::linalg::{
 use crate::dtype::{DType, Element};
 use crate::error::Result;
 use crate::runtime::RuntimeClient;
+use crate::runtime::host_vec;
 use crate::tensor::Tensor;
 
 /// Trace: sum of diagonal elements
@@ -32,7 +33,7 @@ fn trace_typed<T: Element + LinalgElement>(
     n: usize,
 ) -> Result<Tensor<CpuRuntime>> {
     let device = client.device();
-    let a_data: Vec<T> = a.to_vec();
+    let a_data: Vec<T> = host_vec(&a)?;
 
     let k = m.min(n);
     let mut trace = T::zero();
