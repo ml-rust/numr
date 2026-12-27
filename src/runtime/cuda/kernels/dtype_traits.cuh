@@ -190,13 +190,16 @@ __device__ __forceinline__ numr_complex64 complex64_log(numr_complex64 a) {
 
 // Square root (principal branch)
 __device__ __forceinline__ numr_complex64 complex64_sqrt(numr_complex64 a) {
-    float mag = complex64_abs(a);
-    if (mag == 0.0f) {
+    // The smaller part comes from the larger one, as |z| - |re| cancels.
+    float larger = sqrtf((hypotf(a.x, a.y) + fabsf(a.x)) / 2.0f);
+    if (larger == 0.0f) {
         return make_float2(0.0f, 0.0f);
     }
-    float re = sqrtf((mag + a.x) / 2.0f);
-    float im = copysignf(sqrtf((mag - a.x) / 2.0f), a.y);
-    return make_float2(re, im);
+    float smaller = fabsf(a.y) / (2.0f * larger);
+    if (a.x >= 0.0f) {
+        return make_float2(larger, copysignf(smaller, a.y));
+    }
+    return make_float2(smaller, copysignf(larger, a.y));
 }
 
 // --- Complex128 (double2) arithmetic ---
@@ -274,13 +277,16 @@ __device__ __forceinline__ numr_complex128 complex128_log(numr_complex128 a) {
 }
 
 __device__ __forceinline__ numr_complex128 complex128_sqrt(numr_complex128 a) {
-    double mag = complex128_abs(a);
-    if (mag == 0.0) {
+    // The smaller part comes from the larger one, as |z| - |re| cancels.
+    double larger = sqrt((hypot(a.x, a.y) + fabs(a.x)) / 2.0);
+    if (larger == 0.0) {
         return make_double2(0.0, 0.0);
     }
-    double re = sqrt((mag + a.x) / 2.0);
-    double im = copysign(sqrt((mag - a.x) / 2.0), a.y);
-    return make_double2(re, im);
+    double smaller = fabs(a.y) / (2.0 * larger);
+    if (a.x >= 0.0) {
+        return make_double2(larger, copysign(smaller, a.y));
+    }
+    return make_double2(smaller, copysign(larger, a.y));
 }
 
 // ============================================================================

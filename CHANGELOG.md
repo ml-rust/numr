@@ -16,12 +16,15 @@ version. Every later entry is a delta against the one below it.
 
 ### Added
 
-- WebGPU adds, subtracts, multiplies, divides, concatenates and stacks 64-bit complex tensors.
+- WebGPU now supports 64-bit complex tensors in arithmetic with tensors and scalars, `neg`, `square`, `recip`, `exp`, `log`, `sqrt`, `cat` and `stack`.
 
 ### Fixed
 
 - Convolution with a bias in BF16 rounds once on CUDA devices without BF16 tensor cores, where it rounded before adding the bias.
 - Fused convolution with a residual in F16 or BF16 rounds once on hardware without a native kernel, where it lost accuracy when the residual cancelled the output.
+- Complex square roots keep a small real or imaginary part, where it was lost to rounding.
+- Complex `asinh`, `asin`, `acos`, `tan` and `tanh` on the CPU no longer return infinity or NaN for large arguments.
+- Complex `acosh` on the CPU returns the principal value for a negative real part.
 - Inverse and orthonormal Fourier transforms of length 512, 2048, 8192 and other odd powers of two above 256 are now scaled on WebGPU.
 - Collective operations over NCCL now accept 64-bit unsigned integers.
 - Reduce-scatter across several machines copies its result on the GPU, where it read GPU addresses as host memory.

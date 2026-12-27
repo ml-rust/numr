@@ -5,11 +5,7 @@ use crate::backend_parity::helpers::with_cuda_backend;
 #[cfg(feature = "wgpu")]
 use crate::backend_parity::helpers::with_wgpu_backend;
 use numr::dtype::Complex64;
-#[cfg(feature = "wgpu")]
-use numr::error::Error;
-use numr::ops::{BinaryOps, ComplexOps, ShapeOps, UnaryOps};
-#[cfg(feature = "wgpu")]
-use numr::prelude::DType;
+use numr::ops::{BinaryOps, ComplexOps, ScalarOps, ShapeOps, UnaryOps};
 use numr::runtime::Runtime;
 use numr::runtime::cpu::{CpuClient, CpuDevice, CpuRuntime, ParallelismConfig};
 use numr::tensor::Tensor;
@@ -431,62 +427,22 @@ fn test_complex64_unary_ops_parity() {
             Tensor::<numr::runtime::wgpu::WgpuRuntime>::from_slice(&sqrt_data, &[2], &wgpu_device)
                 .unwrap();
 
-        let wgpu_neg: Option<Vec<Complex64>> = match wgpu_client.neg(&wgpu_neg_in) {
-            Ok(t) => Some(t.to_vec()),
-            Err(Error::UnsupportedDType { dtype, op }) => {
-                // Intentional exception: backend does not implement Complex64 path yet.
-                assert_eq!(
-                    dtype,
-                    DType::Complex64,
-                    "unexpected unsupported dtype for op `{op}`"
-                );
-                None
-            }
-            Err(e) => panic!("unexpected WGPU neg error: {e}"),
-        };
-        let wgpu_exp: Option<Vec<Complex64>> = match wgpu_client.exp(&wgpu_exp_in) {
-            Ok(t) => Some(t.to_vec()),
-            Err(Error::UnsupportedDType { dtype, op }) => {
-                assert_eq!(
-                    dtype,
-                    DType::Complex64,
-                    "unexpected unsupported dtype for op `{op}`"
-                );
-                None
-            }
-            Err(e) => panic!("unexpected WGPU exp error: {e}"),
-        };
-        let wgpu_sqrt: Option<Vec<Complex64>> = match wgpu_client.sqrt(&wgpu_sqrt_in) {
-            Ok(t) => Some(t.to_vec()),
-            Err(Error::UnsupportedDType { dtype, op }) => {
-                assert_eq!(
-                    dtype,
-                    DType::Complex64,
-                    "unexpected unsupported dtype for op `{op}`"
-                );
-                None
-            }
-            Err(e) => panic!("unexpected WGPU sqrt error: {e}"),
-        };
+        let wgpu_neg: Vec<Complex64> = wgpu_client.neg(&wgpu_neg_in).unwrap().to_vec();
+        let wgpu_exp: Vec<Complex64> = wgpu_client.exp(&wgpu_exp_in).unwrap().to_vec();
+        let wgpu_sqrt: Vec<Complex64> = wgpu_client.sqrt(&wgpu_sqrt_in).unwrap().to_vec();
 
-        if let Some(wgpu_neg) = &wgpu_neg {
-            assert_complex_close(&cpu_neg, wgpu_neg, 1e-4, "complex_neg_wgpu");
-        }
-        if let Some(wgpu_exp) = &wgpu_exp {
-            assert_complex_close(&cpu_exp, wgpu_exp, 1e-4, "complex_exp_wgpu");
-        }
-        if let Some(wgpu_sqrt) = &wgpu_sqrt {
-            assert_complex_close(&cpu_sqrt, wgpu_sqrt, 1e-4, "complex_sqrt_wgpu");
-        }
+        assert_complex_close(&cpu_neg, &wgpu_neg, 1e-6, "complex_neg_wgpu");
+        assert_complex_close(&cpu_exp, &wgpu_exp, 1e-5, "complex_exp_wgpu");
+        assert_complex_close(&cpu_sqrt, &wgpu_sqrt, 1e-5, "complex_sqrt_wgpu");
     });
 }
 
 /// Sums, differences, products and quotients of a matrix with a row and with
-/// itself, and joins along each dimension.
+/// itself, joins along each dimension, functions, and operations with a scalar.
 fn complex_arithmetic_and_joins<R, C>(client: &C, device: &R::Device) -> Vec<Vec<Complex64>>
 where
     R: Runtime<DType = numr::dtype::DType>,
-    C: BinaryOps<R> + ShapeOps<R>,
+    C: BinaryOps<R> + ScalarOps<R> + ShapeOps<R> + UnaryOps<R>,
 {
     let value = |i: usize, k: f32| Complex64::new((i as f32 * k).sin(), 1.5 + (i as f32).cos());
     let matrix: Vec<Complex64> = (0..15).map(|i| value(i, 0.7)).collect();
@@ -503,6 +459,15 @@ where
         client.cat(&[&matrix, &row], 0),
         client.cat(&[&matrix, &column], 1),
         client.stack(&[&matrix, &matrix], 2),
+        client.square(&matrix),
+        client.recip(&matrix),
+        client.log(&matrix),
+        client.sqrt(&client.neg(&matrix).unwrap()),
+        client.add_scalar(&matrix, 0.75),
+        client.sub_scalar(&matrix, 0.75),
+        client.rsub_scalar(&matrix, 0.75),
+        client.mul_scalar(&matrix, 0.75),
+        client.div_scalar(&matrix, 0.75),
     ]
     .into_iter()
     .map(|result| result.unwrap().to_vec())

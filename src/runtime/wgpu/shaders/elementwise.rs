@@ -57,6 +57,11 @@ const BINARY_BROADCAST_COMPLEX64_SHADER: &str = concat!(
     include_str!("complex_arithmetic.wgsl"),
     include_str!("binary_broadcast_complex64.wgsl")
 );
+const UNARY_COMPLEX64_SHADER: &str = concat!(
+    include_str!("complex_arithmetic.wgsl"),
+    include_str!("unary_complex64.wgsl")
+);
+const SCALAR_COMPLEX64_SHADER: &str = include_str!("scalar_complex64.wgsl");
 const UNARY_SHADER: &str = include_str!("unary.wgsl");
 const UNARY_I32_SHADER: &str = include_str!("unary_i32.wgsl");
 const UNARY_U32_SHADER: &str = include_str!("unary_u32.wgsl");
@@ -242,12 +247,22 @@ pub fn launch_unary_op(
                 return Err(Error::UnsupportedDType { dtype, op });
             }
         }
+        DType::Complex64 => {
+            if !matches!(op, "neg" | "square" | "recip" | "exp" | "log" | "sqrt") {
+                return Err(Error::UnsupportedDType { dtype, op });
+            }
+        }
         _ => return Err(Error::UnsupportedDType { dtype, op }),
     }
 
     let (module_key, shader, entry_point): (&str, &str, String) = match dtype {
         DType::I32 => ("unary_i32", UNARY_I32_SHADER, format!("{}_i32", op)),
         DType::U32 => ("unary_u32", UNARY_U32_SHADER, format!("{}_u32", op)),
+        DType::Complex64 => (
+            "unary_complex64",
+            UNARY_COMPLEX64_SHADER,
+            format!("{}_complex64", op),
+        ),
         DType::F32 => {
             let ep: &'static str = match op {
                 "neg" => "neg_f32",
@@ -336,6 +351,10 @@ pub fn launch_scalar_op(
     numel: usize,
     dtype: DType,
 ) -> Result<()> {
+    // A complex power has no kernel here yet.
+    if dtype == DType::Complex64 && op == "pow_scalar" {
+        return Err(Error::UnsupportedDType { dtype, op });
+    }
     // leaky_relu and elu have no integer meaning, so they stay float-only.
     if matches!(op, "leaky_relu" | "elu") && dtype != DType::F32 {
         return Err(Error::UnsupportedDType { dtype, op });
@@ -345,6 +364,7 @@ pub fn launch_scalar_op(
         DType::F32 => ("scalar_f32", SCALAR_SHADER, "f32"),
         DType::I32 => ("scalar_i32", SCALAR_I32_SHADER, "i32"),
         DType::U32 => ("scalar_u32", SCALAR_U32_SHADER, "u32"),
+        DType::Complex64 => ("scalar_complex64", SCALAR_COMPLEX64_SHADER, "complex64"),
         _ => return Err(Error::UnsupportedDType { dtype, op }),
     };
 
@@ -365,7 +385,7 @@ pub fn launch_scalar_op(
             ep.to_string()
         }
         _ => {
-            // I32/U32: format entry point
+            // I32, U32 and Complex64: format entry point
             match op {
                 "add_scalar" | "sub_scalar" | "rsub_scalar" | "mul_scalar" | "div_scalar"
                 | "pow_scalar" => format!("{}_{}", op, suffix),

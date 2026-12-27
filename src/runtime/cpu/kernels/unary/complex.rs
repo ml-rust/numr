@@ -36,6 +36,51 @@ pub(super) unsafe fn unary_op_complex128(op: UnaryOp, a: *const f64, out: *mut f
     }
 }
 
+/// The principal square root.
+///
+/// The smaller part comes from the larger one, as `|z| - |re|` cancels.
+fn complex_sqrt(re: f64, im: f64) -> (f64, f64) {
+    if im.is_infinite() {
+        return (f64::INFINITY, im);
+    }
+    let larger = ((re.hypot(im) + re.abs()) / 2.0).sqrt();
+    if larger == 0.0 {
+        return (0.0, im);
+    }
+    let smaller = im.abs() / (2.0 * larger);
+    if re >= 0.0 {
+        (larger, smaller.copysign(im))
+    } else {
+        (smaller, larger.copysign(im))
+    }
+}
+
+/// The hyperbolic tangent, `sinh(z) / cosh(z)`.
+fn complex_tanh(re: f64, im: f64) -> (f64, f64) {
+    let (sin, cos) = im.sin_cos();
+    if re.abs() > 20.0 {
+        // Both overflow for a large real part, and their quotient is 1 to the last digit.
+        let imag = 4.0 * sin * cos * (-2.0 * re.abs()).exp();
+        return (1.0_f64.copysign(re), imag);
+    }
+    let (sinh, cosh) = (re.sinh(), re.cosh());
+    let denom = (cosh * cos).powi(2) + (sinh * sin).powi(2);
+    if denom == 0.0 {
+        return (f64::NAN, f64::NAN);
+    }
+    (sinh * cosh / denom, sin * cos / denom)
+}
+
+/// The inverse sine.
+///
+/// This and the other inverse functions follow W. Kahan, "Branch Cuts for Complex
+/// Elementary Functions" (1987), which neither cancel nor leave the principal branch.
+fn complex_asin(re: f64, im: f64) -> (f64, f64) {
+    let (below, above) = (complex_sqrt(1.0 - re, -im), complex_sqrt(1.0 + re, im));
+    let real = re.atan2(below.0 * above.0 - below.1 * above.1);
+    (real, (below.0 * above.1 - below.1 * above.0).asinh())
+}
+
 /// Perform a unary operation on a complex number (re, im) → (re', im')
 #[inline]
 fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
@@ -68,13 +113,7 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
             let abs = (re * re + im * im).sqrt();
             (abs.ln(), im.atan2(re))
         }
-        UnaryOp::Sqrt => {
-            // sqrt(a+bi) using polar form
-            let abs = (re * re + im * im).sqrt();
-            let r = ((abs + re) / 2.0).sqrt();
-            let i_val = ((abs - re) / 2.0).sqrt();
-            if im >= 0.0 { (r, i_val) } else { (r, -i_val) }
-        }
+        UnaryOp::Sqrt => complex_sqrt(re, im),
         UnaryOp::Sign => {
             let abs = (re * re + im * im).sqrt();
             if abs == 0.0 {
@@ -104,25 +143,11 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
                     return (re.cos() * im.cosh(), -re.sin() * im.sinh());
                 }
                 UnaryOp::Tan => {
-                    // tan(z) = sin(z)/cos(z)
-                    let (sr, si) = (re.sin() * im.cosh(), re.cos() * im.sinh());
-                    let (cr, ci) = (re.cos() * im.cosh(), -re.sin() * im.sinh());
-                    let denom = cr * cr + ci * ci;
-                    if denom == 0.0 {
-                        return (f64::NAN, f64::NAN);
-                    }
-                    return ((sr * cr + si * ci) / denom, (si * cr - sr * ci) / denom);
+                    // tan(z) = -i * tanh(iz)
+                    let (tr, ti) = complex_tanh(-im, re);
+                    return (ti, -tr);
                 }
-                UnaryOp::Tanh => {
-                    // tanh(z) = sinh(z)/cosh(z)
-                    let (sr, si) = (re.sinh() * im.cos(), re.cosh() * im.sin());
-                    let (cr, ci) = (re.cosh() * im.cos(), re.sinh() * im.sin());
-                    let denom = cr * cr + ci * ci;
-                    if denom == 0.0 {
-                        return (f64::NAN, f64::NAN);
-                    }
-                    return ((sr * cr + si * ci) / denom, (si * cr - sr * ci) / denom);
-                }
+                UnaryOp::Tanh => return complex_tanh(re, im),
                 UnaryOp::Sinh => {
                     return (re.sinh() * im.cos(), re.cosh() * im.sin());
                 }
@@ -158,29 +183,11 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
                     let abs = (new_re * new_re + im * im).sqrt();
                     return (abs.ln(), im.atan2(new_re));
                 }
-                UnaryOp::Asin => {
-                    // asin(z) = -i * log(iz + sqrt(1 - z^2))
-                    let (z2r, z2i) = (re * re - im * im, 2.0 * re * im);
-                    let (sr, si) = (1.0 - z2r, -z2i);
-                    let abs_s = (sr * sr + si * si).sqrt();
-                    let (sqr, sqi) = (((abs_s + sr) / 2.0).sqrt(), ((abs_s - sr) / 2.0).sqrt());
-                    let sqi = if si >= 0.0 { sqi } else { -sqi };
-                    let (wr, wi) = (-im + sqr, re + sqi);
-                    let abs_w = (wr * wr + wi * wi).sqrt();
-                    return (wi.atan2(wr), -abs_w.ln());
-                }
+                UnaryOp::Asin => return complex_asin(re, im),
                 UnaryOp::Acos => {
-                    // acos(z) = pi/2 - asin(z)
-                    let (z2r, z2i) = (re * re - im * im, 2.0 * re * im);
-                    let (sr, si) = (1.0 - z2r, -z2i);
-                    let abs_s = (sr * sr + si * si).sqrt();
-                    let (sqr, sqi) = (((abs_s + sr) / 2.0).sqrt(), ((abs_s - sr) / 2.0).sqrt());
-                    let sqi = if si >= 0.0 { sqi } else { -sqi };
-                    let (wr, wi) = (-im + sqr, re + sqi);
-                    let abs_w = (wr * wr + wi * wi).sqrt();
-                    let asin_re = wi.atan2(wr);
-                    let asin_im = -abs_w.ln();
-                    return (std::f64::consts::FRAC_PI_2 - asin_re, -asin_im);
+                    let (below, above) = (complex_sqrt(1.0 - re, -im), complex_sqrt(1.0 + re, im));
+                    let real = 2.0 * below.0.atan2(above.0);
+                    return (real, (above.0 * below.1 - above.1 * below.0).asinh());
                 }
                 UnaryOp::Atan => {
                     // atan(z) = i/2 * log((1-iz)/(1+iz))
@@ -195,24 +202,14 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
                     return (-0.5 * qi.atan2(qr), 0.5 * abs_q.ln());
                 }
                 UnaryOp::Asinh => {
-                    // asinh(z) = log(z + sqrt(z^2 + 1))
-                    let (z2r, z2i) = (re * re - im * im + 1.0, 2.0 * re * im);
-                    let abs_z2 = (z2r * z2r + z2i * z2i).sqrt();
-                    let (sqr, sqi) = (((abs_z2 + z2r) / 2.0).sqrt(), ((abs_z2 - z2r) / 2.0).sqrt());
-                    let sqi = if z2i >= 0.0 { sqi } else { -sqi };
-                    let (wr, wi) = (re + sqr, im + sqi);
-                    let abs_w = (wr * wr + wi * wi).sqrt();
-                    return (abs_w.ln(), wi.atan2(wr));
+                    // asinh(z) = -i * asin(iz)
+                    let (ar, ai) = complex_asin(-im, re);
+                    return (ai, -ar);
                 }
                 UnaryOp::Acosh => {
-                    // acosh(z) = log(z + sqrt(z^2 - 1))
-                    let (z2r, z2i) = (re * re - im * im - 1.0, 2.0 * re * im);
-                    let abs_z2 = (z2r * z2r + z2i * z2i).sqrt();
-                    let (sqr, sqi) = (((abs_z2 + z2r) / 2.0).sqrt(), ((abs_z2 - z2r) / 2.0).sqrt());
-                    let sqi = if z2i >= 0.0 { sqi } else { -sqi };
-                    let (wr, wi) = (re + sqr, im + sqi);
-                    let abs_w = (wr * wr + wi * wi).sqrt();
-                    return (abs_w.ln(), wi.atan2(wr));
+                    let (below, above) = (complex_sqrt(re - 1.0, im), complex_sqrt(re + 1.0, im));
+                    let real = (below.0 * above.0 + below.1 * above.1).asinh();
+                    return (real, 2.0 * below.1.atan2(above.0));
                 }
                 UnaryOp::Atanh => {
                     // atanh(z) = 1/2 * log((1+z)/(1-z))

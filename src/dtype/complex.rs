@@ -162,13 +162,22 @@ macro_rules! impl_complex {
             /// Square root using principal branch
             #[inline]
             pub fn sqrt(self) -> Self {
-                let mag = self.magnitude();
-                if mag == 0.0 {
-                    Self::ZERO
+                // The smaller part comes from the larger one, as `|z| - |re|` cancels.
+                let larger = ((self.re.hypot(self.im) + self.re.abs()) / 2.0).sqrt();
+                if larger == 0.0 {
+                    return Self::ZERO;
+                }
+                let smaller = self.im.abs() / (2.0 * larger);
+                if self.re >= 0.0 {
+                    Self {
+                        re: larger,
+                        im: smaller.copysign(self.im),
+                    }
                 } else {
-                    let re = ((mag + self.re) / 2.0).sqrt();
-                    let im = self.im.signum() * ((mag - self.re) / 2.0).sqrt();
-                    Self { re, im }
+                    Self {
+                        re: smaller,
+                        im: larger.copysign(self.im),
+                    }
                 }
             }
         }
