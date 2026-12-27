@@ -162,6 +162,63 @@ impl Runtime for CudaRuntime {
         Ok(())
     }
 
+    /// Fill device memory without a host buffer.
+    ///
+    /// The driver fills with patterns of 1, 2 or 4 bytes. A wider element fills
+    /// by its first 4 bytes when it repeats them, as zero does.
+    fn fill(
+        dst: u64,
+        element: &[u8],
+        count: usize,
+        device: &Self::Device,
+    ) -> crate::error::Result<()> {
+        if element.is_empty() || count == 0 || dst == 0 {
+            return Ok(());
+        }
+        let word = match element.len() {
+            1 | 2 => 0,
+            _ => match element.first_chunk::<4>() {
+                Some(first) if element.chunks(4).all(|word| word == first) => {
+                    u32::from_ne_bytes(*first)
+                }
+                _ => return Self::copy_to_device(&element.repeat(count), dst, device),
+            },
+        };
+
+        let client = get_or_create_client(device);
+        // As for a copy: keep the fill out of another thread's captured graph.
+        let _permit = client
+            .stream
+            .enqueue_permit()
+            .map_err(crate::error::CudaDriverError::from_driver)?;
+        let stream = client.stream.raw().cu_stream();
+        // SAFETY: the caller allocated `count` elements at `dst` on this device.
+        let result = unsafe {
+            match *element {
+                [byte] => cudarc::driver::sys::cuMemsetD8Async(dst, byte, count, stream),
+                [low, high] => cudarc::driver::sys::cuMemsetD16Async(
+                    dst,
+                    u16::from_ne_bytes([low, high]),
+                    count,
+                    stream,
+                ),
+                _ => cudarc::driver::sys::cuMemsetD32Async(
+                    dst,
+                    word,
+                    element.len() / 4 * count,
+                    stream,
+                ),
+            }
+        };
+        if result != cudarc::driver::sys::CUresult::CUDA_SUCCESS {
+            return Err(crate::error::Error::Backend(format!(
+                "CUDA fill failed: {count} elements of {} bytes ({result:?})",
+                element.len()
+            )));
+        }
+        Ok(())
+    }
+
     /// Copy data from device to host.
     ///
     /// Returns an error if the CUDA copy operation fails.

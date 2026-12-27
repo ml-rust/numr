@@ -113,6 +113,36 @@ impl Runtime for WgpuRuntime {
         Ok(())
     }
 
+    /// Zeroes a buffer on the device. Any other value is uploaded.
+    fn fill(
+        dst: u64,
+        element: &[u8],
+        count: usize,
+        device: &Self::Device,
+    ) -> crate::error::Result<()> {
+        if element.is_empty() || count == 0 || dst == 0 {
+            return Ok(());
+        }
+        if element.iter().any(|byte| *byte != 0) {
+            return Self::copy_to_device(&element.repeat(count), dst, device);
+        }
+
+        let client = get_or_create_client(device).map_err(wgpu_err)?;
+        let buffer = super::client::get_buffer(dst)
+            .ok_or_else(|| crate::error::Error::Backend("Buffer not found for fill".into()))?;
+        // `allocate` rounded the buffer up to whole 4-byte words.
+        let size = (element.len() * count).next_multiple_of(4) as u64;
+        let mut encoder =
+            client
+                .wgpu_device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("fill"),
+                });
+        encoder.clear_buffer(&buffer, 0, Some(size));
+        client.submit_and_wait(encoder);
+        Ok(())
+    }
+
     /// Copy data from device to host.
     ///
     /// Returns an error if the buffer doesn't exist or read fails.

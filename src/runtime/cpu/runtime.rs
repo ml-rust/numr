@@ -58,6 +58,10 @@ pub(crate) fn buffer_layout(size_bytes: usize) -> Option<AllocLayout> {
 #[derive(Clone, Debug, Default)]
 pub struct CpuRuntime;
 
+/// Size from which `fill` repeats one block instead of a growing one. It fits in
+/// the L1 cache.
+const FILL_BLOCK_BYTES: usize = 16 * 1024;
+
 impl Runtime for CpuRuntime {
     type Device = CpuDevice;
     type Client = CpuClient;
@@ -138,6 +142,42 @@ impl Runtime for CpuRuntime {
         unsafe {
             dealloc(ptr as *mut u8, layout);
         }
+    }
+
+    fn fill(
+        dst: u64,
+        element: &[u8],
+        count: usize,
+        _device: &Self::Device,
+    ) -> crate::error::Result<()> {
+        let size = element.len() * count;
+        if size == 0 || dst == 0 {
+            return Ok(());
+        }
+        let dst = dst as *mut u8;
+        // SAFETY: the caller allocated `count` elements at `dst`. Each copy
+        // reads the part already written and writes past it, so the two never
+        // overlap.
+        unsafe {
+            if element.iter().all(|byte| *byte == element[0]) {
+                std::ptr::write_bytes(dst, element[0], size);
+                return Ok(());
+            }
+            std::ptr::copy_nonoverlapping(element.as_ptr(), dst, element.len());
+            // Double the written part until it fills a cache-sized block, then
+            // repeat that block.
+            let mut written = element.len();
+            let mut block = written;
+            while written < size {
+                let step = block.min(size - written);
+                std::ptr::copy_nonoverlapping(dst, dst.add(written), step);
+                written += step;
+                if block < FILL_BLOCK_BYTES {
+                    block = written;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn copy_to_device(src: &[u8], dst: u64, _device: &Self::Device) -> crate::error::Result<()> {

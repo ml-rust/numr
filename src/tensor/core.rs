@@ -826,22 +826,28 @@ impl<R: Runtime> Tensor<R> {
             return Self::empty(shape, dtype, device);
         }
 
-        let bytes = dtype.fill_bytes(value, len).ok_or_else(|| {
+        let unsupported = || {
             Error::Msg(format!(
                 "fill not supported for dtype {}",
                 dtype.short_name()
             ))
-        })?;
+        };
+        // A block-quantized dtype has no pattern for one element.
+        if dtype.is_quantized() {
+            let bytes = dtype.fill_bytes(value, len).ok_or_else(unsupported)?;
+            let storage = Storage::from_bytes(&bytes, dtype, device)
+                .map_err(|e| Self::alloc_failed(shape, dtype, device, e))?;
+            return Ok(Self {
+                id: TensorId::new(),
+                storage,
+                layout: Layout::contiguous(shape),
+            });
+        }
 
-        let storage = Storage::from_bytes(&bytes, dtype, device)
-            .map_err(|e| Self::alloc_failed(shape, dtype, device, e))?;
-        let layout = Layout::contiguous(shape);
-
-        Ok(Self {
-            id: TensorId::new(),
-            storage,
-            layout,
-        })
+        let element = dtype.fill_bytes(value, 1).ok_or_else(unsupported)?;
+        let tensor = Self::empty(shape, dtype, device)?;
+        R::fill(tensor.storage.ptr(), &element, len, device)?;
+        Ok(tensor)
     }
 
     /// Create a tensor from raw bytes with specified dtype (generic)
@@ -920,81 +926,7 @@ impl<R: Runtime<DType = DType>> Tensor<R> {
         value: f64,
         device: &R::Device,
     ) -> Result<Self> {
-        // Helper to convert a typed Vec to bytes safely.
-        // Allocates with correct alignment for T, then copies to u8 vec.
-        #[inline]
-        fn typed_to_bytes<T: bytemuck::NoUninit>(v: Vec<T>) -> Vec<u8> {
-            bytemuck::cast_slice::<T, u8>(&v).to_vec()
-        }
-
-        let len: usize = checked_numel(shape)?;
-        if len == 0 {
-            return Self::empty(shape, dtype, device);
-        }
-
-        // Allocate with correct type alignment, then convert to bytes.
-        // This avoids alignment violations that would occur if we allocated
-        // a Vec<u8> and cast to stricter-aligned types like f64/i64.
-        let bytes: Vec<u8> = match dtype {
-            DType::F64 => typed_to_bytes(vec![value; len]),
-            DType::F32 => typed_to_bytes(vec![value as f32; len]),
-            DType::F16 => {
-                #[cfg(feature = "f16")]
-                {
-                    use half::f16;
-                    typed_to_bytes(vec![f16::from_f64(value); len])
-                }
-                #[cfg(not(feature = "f16"))]
-                {
-                    let half_bits = half_from_f32(value as f32, dtype);
-                    typed_to_bytes(vec![half_bits; len])
-                }
-            }
-            DType::BF16 => {
-                #[cfg(feature = "f16")]
-                {
-                    use half::bf16;
-                    typed_to_bytes(vec![bf16::from_f64(value); len])
-                }
-                #[cfg(not(feature = "f16"))]
-                {
-                    let half_bits = half_from_f32(value as f32, dtype);
-                    typed_to_bytes(vec![half_bits; len])
-                }
-            }
-            DType::FP8E4M3 => {
-                vec![crate::dtype::FP8E4M3::from_f32(value as f32).to_bits(); len]
-            }
-            DType::FP8E5M2 => {
-                vec![crate::dtype::FP8E5M2::from_f32(value as f32).to_bits(); len]
-            }
-            DType::I64 => typed_to_bytes(vec![value as i64; len]),
-            DType::I32 => typed_to_bytes(vec![value as i32; len]),
-            DType::I16 => typed_to_bytes(vec![value as i16; len]),
-            DType::I8 => typed_to_bytes(vec![value as i8; len]),
-            DType::U64 => typed_to_bytes(vec![value as u64; len]),
-            DType::U32 => typed_to_bytes(vec![value as u32; len]),
-            DType::U16 => typed_to_bytes(vec![value as u16; len]),
-            DType::U8 => vec![value as u8; len],
-            DType::Bool => vec![if value != 0.0 { 1u8 } else { 0u8 }; len],
-            DType::Complex64 => {
-                typed_to_bytes(vec![crate::dtype::Complex64::new(value as f32, 0.0); len])
-            }
-            DType::Complex128 => {
-                typed_to_bytes(vec![crate::dtype::Complex128::new(value, 0.0); len])
-            }
-        };
-
-        // Allocate and copy to device
-        let storage = Storage::from_bytes(&bytes, dtype, device)
-            .map_err(|e| Self::alloc_failed(shape, dtype, device, e))?;
-        let layout = Layout::contiguous(shape);
-
-        Ok(Self {
-            id: TensorId::new(),
-            storage,
-            layout,
-        })
+        Self::full_scalar_generic(shape, dtype, value, device)
     }
 }
 
@@ -1056,44 +988,6 @@ impl<R: Runtime> fmt::Display for Tensor<R> {
             self.shape(),
             self.dtype().short_name()
         )
-    }
-}
-
-/// Convert f32 to half-precision bit representation
-///
-/// This is a simple conversion that handles common cases.
-/// For full IEEE 754 compliance, use the `half` crate (enabled with `f16` feature).
-#[cfg(not(feature = "f16"))]
-fn half_from_f32(value: f32, dtype: DType) -> u16 {
-    let bits = value.to_bits();
-    let sign = (bits >> 31) & 1;
-    let exp = ((bits >> 23) & 0xFF) as i32;
-    let frac = bits & 0x7FFFFF;
-
-    if dtype == DType::BF16 {
-        // BF16: truncate mantissa, keep exponent
-        ((bits >> 16) & 0xFFFF) as u16
-    } else {
-        // F16: IEEE 754 half precision
-        if exp == 0 {
-            // Zero or subnormal
-            (sign << 15) as u16
-        } else if exp == 0xFF {
-            // Inf or NaN
-            ((sign << 15) | 0x7C00 | if frac != 0 { 0x200 } else { 0 }) as u16
-        } else {
-            // Normal number
-            let new_exp = exp - 127 + 15;
-            if new_exp <= 0 {
-                // Underflow to zero
-                (sign << 15) as u16
-            } else if new_exp >= 31 {
-                // Overflow to infinity
-                ((sign << 15) | 0x7C00) as u16
-            } else {
-                ((sign << 15) | ((new_exp as u32) << 10) | (frac >> 13)) as u16
-            }
-        }
     }
 }
 

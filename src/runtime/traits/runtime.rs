@@ -196,6 +196,29 @@ pub trait Runtime: Clone + Send + Sync + 'static {
     /// Returns an error if the transfer fails.
     fn copy_to_device(src: &[u8], dst: u64, device: &Self::Device) -> crate::error::Result<()>;
 
+    /// Write `element` to `dst` `count` times over
+    ///
+    /// The default builds the bytes on the host and uploads them. A backend
+    /// that can fill its own memory overrides this.
+    ///
+    /// Returns an error if the host buffer does not fit or the transfer fails.
+    fn fill(
+        dst: u64,
+        element: &[u8],
+        count: usize,
+        device: &Self::Device,
+    ) -> crate::error::Result<()> {
+        let size = element.len().saturating_mul(count);
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(size)
+            .map_err(|_| crate::error::Error::OutOfMemory { size })?;
+        for _ in 0..count {
+            bytes.extend_from_slice(element);
+        }
+        Self::copy_to_device(&bytes, dst, device)
+    }
+
     /// Copy data from device to host
     ///
     /// Returns an error if the transfer fails.

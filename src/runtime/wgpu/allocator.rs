@@ -61,7 +61,7 @@ impl Allocator for WgpuAllocator {
         }
 
         // WebGPU requires buffer sizes to be aligned to 4 bytes
-        let aligned_size = size_bytes.div_ceil(4) * 4;
+        let aligned_size = size_bytes.div_ceil(4).saturating_mul(4);
         let max_buffer_size = self.device.limits().max_buffer_size;
         if aligned_size as u64 > max_buffer_size {
             return Err(crate::error::Error::BackendLimitation {

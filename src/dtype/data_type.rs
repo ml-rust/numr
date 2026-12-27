@@ -46,13 +46,16 @@ pub trait DataType:
     }
 
     /// Total storage bytes for `numel` elements.
+    ///
+    /// Saturates, so that a size past the address space fails to allocate
+    /// instead of wrapping to a small buffer.
     fn storage_bytes(self, numel: usize) -> usize {
         if self.is_quantized() {
             let bs = self.block_size();
             let bb = self.block_bytes();
-            ((numel + bs - 1) / bs) * bb
+            numel.div_ceil(bs).saturating_mul(bb)
         } else {
-            numel * self.size_in_bytes()
+            numel.saturating_mul(self.size_in_bytes())
         }
     }
 
