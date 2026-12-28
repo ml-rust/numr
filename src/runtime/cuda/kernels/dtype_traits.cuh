@@ -137,14 +137,15 @@ __device__ __forceinline__ numr_complex64 complex64_div(numr_complex64 a, numr_c
         b.x *= 0.5f;
         b.y *= 0.5f;
     }
+    // Use __fdiv_rn so --use_fast_math does not replace division with approximate ftz div.
     if (fabsf(b.x) >= fabsf(b.y)) {
-        float r = b.y / b.x;
+        float r = __fdiv_rn(b.y, b.x);
         float denom = b.x + b.y * r;
-        return make_float2((a.x + a.y * r) / denom, (a.y - a.x * r) / denom);
+        return make_float2(__fdiv_rn(a.x + a.y * r, denom), __fdiv_rn(a.y - a.x * r, denom));
     } else {
-        float r = b.x / b.y;
+        float r = __fdiv_rn(b.x, b.y);
         float denom = b.y + b.x * r;
-        return make_float2((a.x * r + a.y) / denom, (a.y * r - a.x) / denom);
+        return make_float2(__fdiv_rn(a.x * r + a.y, denom), __fdiv_rn(a.y * r - a.x, denom));
     }
 }
 
@@ -210,7 +211,7 @@ __device__ __forceinline__ numr_complex64 complex64_sqrt(numr_complex64 a) {
     if (larger == 0.0f) {
         return make_float2(0.0f, 0.0f);
     }
-    float smaller = fabsf(sy) / (2.0f * larger);
+    float smaller = __fdiv_rn(fabsf(sy), 2.0f * larger);
     larger *= unscale;
     smaller *= unscale;
     if (a.x >= 0.0f) {
