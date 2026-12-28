@@ -12,6 +12,41 @@ version. Every later entry is a delta against the one below it.
 
 ---
 
+## [3.0.0] - 2026-12-28
+
+### Breaking
+
+- Distributed communicator constructors that accept raw network handles now require enabling the new interop feature, keeping the default distributed API free of unstable external dependency types.
+- Public solver and factorization option structs are now marked non-exhaustive, so callers must construct them from their defaults and assign fields instead of using struct literals.
+- Distributed backends now require version 0.3 of the underlying networking and collective crates.
+- The unary operation trait adds a finiteness predicate method that returns unsigned bytes on CPU and CUDA and unsigned 32-bit integers on WebGPU, so custom trait implementations must add it.
+- Complex reciprocal and reciprocal square root at zero now return not-a-number for both components on all three backends to align CUDA with CPU and WebGPU.
+- Range generation, linear spacing, and minimum, maximum, any, and all reductions on the CPU now refuse complex tensors with an unsupported dtype error instead of discarding imaginary parts.
+- Internal helper enums and low-level kernel re-exports are no longer part of the public API.
+
+### Added
+
+- Tensors now provide a zero-copy diagonal view method supporting positive and negative offsets, rectangular matrices, and batched higher-dimensional tensors.
+- Unary operations now include a finiteness predicate across CPU, CUDA, and WebGPU, with fast constant fills for integer inputs on the CPU.
+
+### Changed
+
+- Scatter documentation now states that duplicate-index write ordering is unspecified on parallel GPU backends.
+- Continuous integration now runs semantic versioning checks with the distributed feature enabled and on release tags.
+
+### Fixed
+
+- Complex division, reciprocal, magnitude, and square root now scale large inputs across CPU, CUDA, and WebGPU to avoid intermediate overflow and underflow.
+- Complex division on the CPU now uses scaled division instead of naive complex arithmetic.
+- Complex division and square root on CUDA now use exact rounded single-precision division so subnormal results are not flushed to zero under fast math.
+- Complex square root on CUDA and WebGPU now preserves the sign bit of negative zero in the imaginary component.
+- Complex magnitude and division on WebGPU now check for infinity before taking component maxima.
+- Finite, infinite, and not-a-number predicates on the CPU now inspect both real and imaginary components of complex values.
+- Constant fills, identity matrices, and nonzero index queries on the CPU now handle complex tensors without scalar conversion.
+- Empty diagonal views of flipped layouts now return an empty shape instead of failing on negative offsets.
+- Half-precision SIMD kernel re-exports now compile cleanly when the 16-bit float feature is enabled on the CPU.
+- Debug builds now assert if complex values are mistakenly routed through real scalar conversion helpers.
+
 ## [2.1.0] - 2026-12-27
 
 ### Added
