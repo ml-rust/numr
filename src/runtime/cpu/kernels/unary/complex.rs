@@ -91,16 +91,18 @@ fn complex_asin(re: f64, im: f64) -> (f64, f64) {
 
 /// Smith's scaled complex division `(nr + i*ni) / (dr + i*di)` avoiding overflow/underflow.
 #[inline]
-fn complex_div(nr: f64, ni: f64, dr: f64, di: f64) -> (f64, f64) {
+pub(crate) fn complex_div(nr: f64, ni: f64, dr: f64, di: f64) -> (f64, f64) {
     if dr == 0.0 && di == 0.0 {
         return (f64::NAN, f64::NAN);
     }
-    let (nr, ni, dr, di) = if dr.abs().max(di.abs()) > f64::MAX / 4.0 {
-        (nr * 0.5, ni * 0.5, dr * 0.5, di * 0.5)
+    let (nr, ni, dr, di, unscale) = if dr.abs().max(di.abs()) > f64::MAX / 4.0 {
+        (nr * 0.5, ni * 0.5, dr * 0.5, di * 0.5, 1.0)
+    } else if nr.abs().max(ni.abs()) > f64::MAX / 4.0 {
+        (nr * 0.5, ni * 0.5, dr, di, 2.0)
     } else {
-        (nr, ni, dr, di)
+        (nr, ni, dr, di, 1.0)
     };
-    if dr.abs() >= di.abs() {
+    let (qr, qi) = if dr.abs() >= di.abs() {
         let r = di / dr;
         let denom = dr + di * r;
         ((nr + ni * r) / denom, (ni - nr * r) / denom)
@@ -108,7 +110,8 @@ fn complex_div(nr: f64, ni: f64, dr: f64, di: f64) -> (f64, f64) {
         let r = dr / di;
         let denom = di + dr * r;
         ((nr * r + ni) / denom, (ni * r - nr) / denom)
-    }
+    };
+    (qr * unscale, qi * unscale)
 }
 
 /// Smith's scaled complex reciprocal `1 / (re + i*im)` avoiding overflow/underflow.

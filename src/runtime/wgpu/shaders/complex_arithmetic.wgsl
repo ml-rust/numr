@@ -29,18 +29,31 @@ fn complex_div(a_in: vec2<f32>, b_in: vec2<f32>) -> vec2<f32> {
     }
     var a = a_in;
     var b = b_in;
-    if (max(abs(b.x), abs(b.y)) > 8.507059173e37) {
-        a = a * 0.5;
-        b = b * 0.5;
+    let bx = abs(b.x);
+    let by = abs(b.y);
+    let b_inf = (bitcast<u32>(bx) & 0x7fffffffu) == 0x7f800000u
+        || (bitcast<u32>(by) & 0x7fffffffu) == 0x7f800000u;
+    var unscale = 1.0;
+    if (!b_inf) {
+        if (max(bx, by) > 8.507059173e37) {
+            a = a * 0.5;
+            b = b * 0.5;
+        } else if (max(abs(a.x), abs(a.y)) > 8.507059173e37) {
+            a = a * 0.5;
+            unscale = 2.0;
+        }
     }
+    var q: vec2<f32>;
     if (abs(b.x) >= abs(b.y)) {
         let r = b.y / b.x;
         let denom = b.x + b.y * r;
-        return vec2<f32>((a.x + a.y * r) / denom, (a.y - a.x * r) / denom);
+        q = vec2<f32>((a.x + a.y * r) / denom, (a.y - a.x * r) / denom);
+    } else {
+        let r = b.x / b.y;
+        let denom = b.y + b.x * r;
+        q = vec2<f32>((a.x * r + a.y) / denom, (a.y * r - a.x) / denom);
     }
-    let r = b.x / b.y;
-    let denom = b.y + b.x * r;
-    return vec2<f32>((a.x * r + a.y) / denom, (a.y * r - a.x) / denom);
+    return q * unscale;
 }
 
 fn complex_angle(z: vec2<f32>) -> f32 {

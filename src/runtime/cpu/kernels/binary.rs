@@ -117,7 +117,7 @@ unsafe fn binary_op_scalar<T: Element>(
         }
         BinaryOp::Div => {
             for i in 0..len {
-                out_slice[i] = a_slice[i] / b_slice[i];
+                out_slice[i] = super::binary_elem::div_elem(a_slice[i], b_slice[i]);
             }
         }
         BinaryOp::Pow => {

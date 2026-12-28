@@ -600,7 +600,7 @@ fn test_complex_recip_zero_and_extreme_magnitude_parity() {
     fn check_c64<R, C>(client: &C, device: &R::Device, label: &str)
     where
         R: numr::runtime::Runtime<DType = numr::dtype::DType>,
-        C: numr::ops::UnaryOps<R> + numr::runtime::RuntimeClient<R>,
+        C: numr::ops::BinaryOps<R> + numr::ops::UnaryOps<R> + numr::runtime::RuntimeClient<R>,
     {
         let input = Tensor::<R>::from_slice(
             &[
@@ -645,6 +645,28 @@ fn test_complex_recip_zero_and_extreme_magnitude_parity() {
             sqrt_inf[0].re.is_infinite() && sqrt_inf[0].im.is_infinite(),
             "{label} sqrt(1+inf*i): {sqrt_inf:?}"
         );
+        // Large-dividend Smith complex_div: (2e38+2e38i)/(1+1i) == (2e38, 0).
+        let big_num = Tensor::<R>::from_slice(&[Complex64::new(2e38, 2e38)], &[1], device).unwrap();
+        let one_plus_i =
+            Tensor::<R>::from_slice(&[Complex64::new(1.0, 1.0)], &[1], device).unwrap();
+        let q_big = client
+            .div(&big_num, &one_plus_i)
+            .unwrap()
+            .to_vec::<Complex64>();
+        assert!(
+            q_big[0].re.is_finite()
+                && q_big[0].im.is_finite()
+                && (q_big[0].re - 2e38).abs() / 2e38 < 1e-4
+                && q_big[0].im.abs() < 1e33,
+            "{label} div(2e38+2e38i, 1+1i): {q_big:?}"
+        );
+        // sqrt(0, -0) preserves negative-zero sign bit.
+        let neg0 = Tensor::<R>::from_slice(&[Complex64::new(0.0, -0.0)], &[1], device).unwrap();
+        let sqrt_neg0 = client.sqrt(&neg0).unwrap().to_vec::<Complex64>();
+        assert!(
+            sqrt_neg0[0].re == 0.0 && sqrt_neg0[0].im == 0.0 && sqrt_neg0[0].im.is_sign_negative(),
+            "{label} sqrt(0,-0): {sqrt_neg0:?}"
+        );
     }
 
     let cpu_device = CpuDevice::new();
@@ -679,6 +701,45 @@ fn test_complex_recip_zero_and_extreme_magnitude_parity() {
         assert!(
             (r128[2].re - 1.2e199).abs() / 1.2e199 < 1e-12,
             "cuda c128 recip(1e-200): {r128:?}"
+        );
+        let big_num128 = Tensor::<numr::runtime::cuda::CudaRuntime>::from_slice(
+            &[numr::dtype::Complex128::new(1e308, 1e308)],
+            &[1],
+            &device,
+        )
+        .unwrap();
+        let one_plus_i128 = Tensor::<numr::runtime::cuda::CudaRuntime>::from_slice(
+            &[numr::dtype::Complex128::new(1.0, 1.0)],
+            &[1],
+            &device,
+        )
+        .unwrap();
+        let q_big128 = client
+            .div(&big_num128, &one_plus_i128)
+            .unwrap()
+            .to_vec::<numr::dtype::Complex128>();
+        assert!(
+            q_big128[0].re.is_finite()
+                && q_big128[0].im.is_finite()
+                && (q_big128[0].re - 1e308).abs() / 1e308 < 1e-12
+                && q_big128[0].im.abs() < 1e294,
+            "cuda c128 div(1e308+1e308i, 1+1i): {q_big128:?}"
+        );
+        let neg0_128 = Tensor::<numr::runtime::cuda::CudaRuntime>::from_slice(
+            &[numr::dtype::Complex128::new(0.0, -0.0)],
+            &[1],
+            &device,
+        )
+        .unwrap();
+        let s_neg0_128 = client
+            .sqrt(&neg0_128)
+            .unwrap()
+            .to_vec::<numr::dtype::Complex128>();
+        assert!(
+            s_neg0_128[0].re == 0.0
+                && s_neg0_128[0].im == 0.0
+                && s_neg0_128[0].im.is_sign_negative(),
+            "cuda c128 sqrt(0,-0): {s_neg0_128:?}"
         );
     });
 

@@ -22,7 +22,7 @@ fn complex_sqrt(z: vec2<f32>) -> vec2<f32> {
     }
     let larger = sqrt((complex_hypot(sz) + abs(sz.x)) / 2.0);
     if (larger == 0.0) {
-        return vec2<f32>(0.0, 0.0);
+        return vec2<f32>(0.0, z.y);
     }
     let smaller = abs(sz.y) / (2.0 * larger);
     let ul = larger * unscale;

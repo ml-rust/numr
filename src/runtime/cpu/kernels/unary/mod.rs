@@ -6,6 +6,7 @@
 pub mod activations;
 mod clamp;
 mod complex;
+pub(crate) use complex::complex_div;
 pub mod fused_activations;
 mod int;
 mod predicates;

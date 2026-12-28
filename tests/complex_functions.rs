@@ -379,6 +379,22 @@ fn complex_extreme_magnitudes_and_zero_recip_rsqrt() {
         s_big128[0].re.is_finite() && s_big128[0].im.is_finite() && s_big128[0].re > 1e153,
         "c128 sqrt(1e308+1e308i): {s_big128:?}"
     );
+
+    // sqrt(0, -0) preserves the negative-zero sign bit.
+    let z64_neg0 =
+        Tensor::<CpuRuntime>::from_slice(&[Complex64::new(0.0, -0.0)], &[1], &device).unwrap();
+    let s64_neg0 = client.sqrt(&z64_neg0).unwrap().to_vec::<Complex64>();
+    assert!(
+        s64_neg0[0].re == 0.0 && s64_neg0[0].im == 0.0 && s64_neg0[0].im.is_sign_negative(),
+        "c64 sqrt(0,-0): {s64_neg0:?}"
+    );
+    let z128_neg0 =
+        Tensor::<CpuRuntime>::from_slice(&[Complex128::new(0.0, -0.0)], &[1], &device).unwrap();
+    let s128_neg0 = client.sqrt(&z128_neg0).unwrap().to_vec::<Complex128>();
+    assert!(
+        s128_neg0[0].re == 0.0 && s128_neg0[0].im == 0.0 && s128_neg0[0].im.is_sign_negative(),
+        "c128 sqrt(0,-0): {s128_neg0:?}"
+    );
 }
 
 #[test]

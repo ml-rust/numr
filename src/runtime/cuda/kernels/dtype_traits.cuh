@@ -131,22 +131,31 @@ __device__ __forceinline__ numr_complex64 complex64_div(numr_complex64 a, numr_c
     if (b.x == 0.0f && b.y == 0.0f) {
         return make_float2(NUMR_NAN_F, NUMR_NAN_F);
     }
+    float unscale = 1.0f;
     if (fmaxf(fabsf(b.x), fabsf(b.y)) > 8.507059173e37f) {
         a.x *= 0.5f;
         a.y *= 0.5f;
         b.x *= 0.5f;
         b.y *= 0.5f;
+    } else if (fmaxf(fabsf(a.x), fabsf(a.y)) > 8.507059173e37f) {
+        a.x *= 0.5f;
+        a.y *= 0.5f;
+        unscale = 2.0f;
     }
     // Use __fdiv_rn so --use_fast_math does not replace division with approximate ftz div.
+    float qr, qi;
     if (fabsf(b.x) >= fabsf(b.y)) {
         float r = __fdiv_rn(b.y, b.x);
         float denom = b.x + b.y * r;
-        return make_float2(__fdiv_rn(a.x + a.y * r, denom), __fdiv_rn(a.y - a.x * r, denom));
+        qr = __fdiv_rn(a.x + a.y * r, denom);
+        qi = __fdiv_rn(a.y - a.x * r, denom);
     } else {
         float r = __fdiv_rn(b.x, b.y);
         float denom = b.y + b.x * r;
-        return make_float2(__fdiv_rn(a.x * r + a.y, denom), __fdiv_rn(a.y * r - a.x, denom));
+        qr = __fdiv_rn(a.x * r + a.y, denom);
+        qi = __fdiv_rn(a.y * r - a.x, denom);
     }
+    return make_float2(qr * unscale, qi * unscale);
 }
 
 __device__ __forceinline__ numr_complex64 complex64_neg(numr_complex64 a) {
@@ -209,7 +218,7 @@ __device__ __forceinline__ numr_complex64 complex64_sqrt(numr_complex64 a) {
     // The smaller part comes from the larger one, as |z| - |re| cancels.
     float larger = sqrtf((hypotf(sx, sy) + fabsf(sx)) / 2.0f);
     if (larger == 0.0f) {
-        return make_float2(0.0f, 0.0f);
+        return make_float2(0.0f, a.y);
     }
     float smaller = __fdiv_rn(fabsf(sy), 2.0f * larger);
     larger *= unscale;
@@ -242,21 +251,30 @@ __device__ __forceinline__ numr_complex128 complex128_div(numr_complex128 a, num
     if (b.x == 0.0 && b.y == 0.0) {
         return make_double2(NUMR_NAN, NUMR_NAN);
     }
+    double unscale = 1.0;
     if (fmax(fabs(b.x), fabs(b.y)) > 4.4942328371557898e307) {
         a.x *= 0.5;
         a.y *= 0.5;
         b.x *= 0.5;
         b.y *= 0.5;
+    } else if (fmax(fabs(a.x), fabs(a.y)) > 4.4942328371557898e307) {
+        a.x *= 0.5;
+        a.y *= 0.5;
+        unscale = 2.0;
     }
+    double qr, qi;
     if (fabs(b.x) >= fabs(b.y)) {
         double r = b.y / b.x;
         double denom = b.x + b.y * r;
-        return make_double2((a.x + a.y * r) / denom, (a.y - a.x * r) / denom);
+        qr = (a.x + a.y * r) / denom;
+        qi = (a.y - a.x * r) / denom;
     } else {
         double r = b.x / b.y;
         double denom = b.y + b.x * r;
-        return make_double2((a.x * r + a.y) / denom, (a.y * r - a.x) / denom);
+        qr = (a.x * r + a.y) / denom;
+        qi = (a.y * r - a.x) / denom;
     }
+    return make_double2(qr * unscale, qi * unscale);
 }
 
 __device__ __forceinline__ numr_complex128 complex128_neg(numr_complex128 a) {
@@ -315,7 +333,7 @@ __device__ __forceinline__ numr_complex128 complex128_sqrt(numr_complex128 a) {
     // The smaller part comes from the larger one, as |z| - |re| cancels.
     double larger = sqrt((hypot(sx, sy) + fabs(sx)) / 2.0);
     if (larger == 0.0) {
-        return make_double2(0.0, 0.0);
+        return make_double2(0.0, a.y);
     }
     double smaller = fabs(sy) / (2.0 * larger);
     larger *= unscale;
