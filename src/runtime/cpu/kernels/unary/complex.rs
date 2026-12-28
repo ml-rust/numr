@@ -81,6 +81,29 @@ fn complex_asin(re: f64, im: f64) -> (f64, f64) {
     (real, (below.0 * above.1 - below.1 * above.0).asinh())
 }
 
+/// Smith's scaled complex division `(nr + i*ni) / (dr + i*di)` avoiding overflow/underflow.
+#[inline]
+fn complex_div(nr: f64, ni: f64, dr: f64, di: f64) -> (f64, f64) {
+    if dr == 0.0 && di == 0.0 {
+        return (f64::NAN, f64::NAN);
+    }
+    if dr.abs() >= di.abs() {
+        let r = di / dr;
+        let denom = dr + di * r;
+        ((nr + ni * r) / denom, (ni - nr * r) / denom)
+    } else {
+        let r = dr / di;
+        let denom = di + dr * r;
+        ((nr * r + ni) / denom, (ni * r - nr) / denom)
+    }
+}
+
+/// Smith's scaled complex reciprocal `1 / (re + i*im)` avoiding overflow/underflow.
+#[inline]
+fn complex_recip(re: f64, im: f64) -> (f64, f64) {
+    complex_div(1.0, 0.0, re, im)
+}
+
 /// Perform a unary operation on a complex number (re, im) → (re', im')
 #[inline]
 fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
@@ -88,21 +111,13 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
         UnaryOp::Neg => (-re, -im),
         UnaryOp::Abs => {
             // |z| as a real complex number
-            ((re * re + im * im).sqrt(), 0.0)
+            (re.hypot(im), 0.0)
         }
         UnaryOp::Square => {
             // (a+bi)^2 = a^2-b^2 + 2abi
             (re * re - im * im, 2.0 * re * im)
         }
-        UnaryOp::Recip => {
-            // 1/(a+bi) = (a-bi)/(a^2+b^2)
-            let denom = re * re + im * im;
-            if denom == 0.0 {
-                (f64::NAN, f64::NAN)
-            } else {
-                (re / denom, -im / denom)
-            }
-        }
+        UnaryOp::Recip => complex_recip(re, im),
         UnaryOp::Exp => {
             // e^(a+bi) = e^a * (cos(b) + i*sin(b))
             let ea = re.exp();
@@ -110,12 +125,12 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
         }
         UnaryOp::Log => {
             // log(a+bi) = log|z| + i*arg(z)
-            let abs = (re * re + im * im).sqrt();
+            let abs = re.hypot(im);
             (abs.ln(), im.atan2(re))
         }
         UnaryOp::Sqrt => complex_sqrt(re, im),
         UnaryOp::Sign => {
-            let abs = (re * re + im * im).sqrt();
+            let abs = re.hypot(im);
             if abs == 0.0 {
                 (0.0, 0.0)
             } else {
@@ -125,7 +140,7 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
         // For operations that don't have natural complex extensions,
         // apply to magnitude and return as real
         _ => {
-            let mag = (re * re + im * im).sqrt();
+            let mag = re.hypot(im);
             let result = match op {
                 UnaryOp::Floor => mag.floor(),
                 UnaryOp::Ceil => mag.ceil(),
@@ -135,7 +150,7 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
                 UnaryOp::Rsqrt => {
                     // 1 / sqrt(z)
                     let (sr, si) = complex_sqrt(re, im);
-                    return (sr / mag, -si / mag);
+                    return complex_recip(sr, si);
                 }
                 UnaryOp::Cbrt => {
                     // The principal root, with a third of the angle.
@@ -176,19 +191,17 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
                 UnaryOp::Log2 => {
                     // log2(z) = log(z) / ln(2)
                     let ln2 = std::f64::consts::LN_2;
-                    let abs = (re * re + im * im).sqrt();
-                    return (abs.ln() / ln2, im.atan2(re) / ln2);
+                    return (mag.ln() / ln2, im.atan2(re) / ln2);
                 }
                 UnaryOp::Log10 => {
                     // log10(z) = log(z) / ln(10)
                     let ln10 = std::f64::consts::LN_10;
-                    let abs = (re * re + im * im).sqrt();
-                    return (abs.ln() / ln10, im.atan2(re) / ln10);
+                    return (mag.ln() / ln10, im.atan2(re) / ln10);
                 }
                 UnaryOp::Log1p => {
                     // log(1 + z) = log((1+re) + im*i)
                     let new_re = 1.0 + re;
-                    let abs = (new_re * new_re + im * im).sqrt();
+                    let abs = new_re.hypot(im);
                     return (abs.ln(), im.atan2(new_re));
                 }
                 UnaryOp::Asin => return complex_asin(re, im),
@@ -199,14 +212,8 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
                 }
                 UnaryOp::Atan => {
                     // atan(z) = i/2 * log((1-iz)/(1+iz))
-                    let (nr, ni) = (1.0 + im, -re);
-                    let (dr, di) = (1.0 - im, re);
-                    let dn = dr * dr + di * di;
-                    if dn == 0.0 {
-                        return (f64::NAN, f64::NAN);
-                    }
-                    let (qr, qi) = ((nr * dr + ni * di) / dn, (ni * dr - nr * di) / dn);
-                    let abs_q = (qr * qr + qi * qi).sqrt();
+                    let (qr, qi) = complex_div(1.0 + im, -re, 1.0 - im, re);
+                    let abs_q = qr.hypot(qi);
                     return (-0.5 * qi.atan2(qr), 0.5 * abs_q.ln());
                 }
                 UnaryOp::Asinh => {
@@ -221,14 +228,8 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
                 }
                 UnaryOp::Atanh => {
                     // atanh(z) = 1/2 * log((1+z)/(1-z))
-                    let (nr, ni) = (1.0 + re, im);
-                    let (dr, di) = (1.0 - re, -im);
-                    let dn = dr * dr + di * di;
-                    if dn == 0.0 {
-                        return (f64::NAN, f64::NAN);
-                    }
-                    let (qr, qi) = ((nr * dr + ni * di) / dn, (ni * dr - nr * di) / dn);
-                    let abs_q = (qr * qr + qi * qi).sqrt();
+                    let (qr, qi) = complex_div(1.0 + re, im, 1.0 - re, -im);
+                    let abs_q = qr.hypot(qi);
                     return (0.5 * abs_q.ln(), 0.5 * qi.atan2(qr));
                 }
                 // Rounding ops: no meaningful complex extension, return NaN

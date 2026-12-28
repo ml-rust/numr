@@ -100,6 +100,22 @@ pub unsafe fn scalar_op_kernel<T: Element>(
     scalar_op_kernel_scalar(op, a, scalar, out, len);
 }
 
+#[inline]
+unsafe fn real_scalar<T: Element>(scalar: f64) -> T {
+    use crate::dtype::{Complex64, Complex128, DType};
+    match T::DTYPE {
+        DType::Complex64 => {
+            let c = Complex64::new(scalar as f32, 0.0);
+            *(&c as *const Complex64 as *const T)
+        }
+        DType::Complex128 => {
+            let c = Complex128::new(scalar, 0.0);
+            *(&c as *const Complex128 as *const T)
+        }
+        _ => T::from_f64(scalar),
+    }
+}
+
 /// Scalar fallback for all Element types
 #[inline]
 unsafe fn scalar_op_kernel_scalar<T: Element>(
@@ -122,7 +138,7 @@ unsafe fn scalar_op_kernel_scalar<T: Element>(
         return;
     }
 
-    let s = T::from_f64(scalar);
+    let s = real_scalar::<T>(scalar);
 
     // Integer add/sub/mul WRAP and integer div treats a zero divisor as 0.
     // `T`'s bare `+`/`-`/`*` panic on overflow in a debug build and `/` panics
@@ -253,7 +269,7 @@ pub unsafe fn rsub_scalar_kernel<T: Element>(a: *const T, scalar: f64, out: *mut
         return;
     }
 
-    let s = T::from_f64(scalar);
+    let s = real_scalar::<T>(scalar);
 
     // Integer subtraction wraps; see the note in `scalar_op_kernel_scalar`.
     // Only the operand order differs here.

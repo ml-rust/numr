@@ -126,16 +126,20 @@ __device__ __forceinline__ numr_complex64 complex64_mul(numr_complex64 a, numr_c
     );
 }
 
-// (a+bi)/(c+di) = (a+bi)*conj(c+di)/|c+di|²
+// Smith's scaled complex division avoiding overflow/underflow.
 __device__ __forceinline__ numr_complex64 complex64_div(numr_complex64 a, numr_complex64 b) {
-    float denom = b.x * b.x + b.y * b.y;  // |b|²
-    if (denom == 0.0f) {
+    if (b.x == 0.0f && b.y == 0.0f) {
         return make_float2(NUMR_NAN_F, NUMR_NAN_F);
     }
-    return make_float2(
-        (a.x * b.x + a.y * b.y) / denom,  // real: (ac + bd) / |b|²
-        (a.y * b.x - a.x * b.y) / denom   // imag: (bc - ad) / |b|²
-    );
+    if (fabsf(b.x) >= fabsf(b.y)) {
+        float r = b.y / b.x;
+        float denom = b.x + b.y * r;
+        return make_float2((a.x + a.y * r) / denom, (a.y - a.x * r) / denom);
+    } else {
+        float r = b.x / b.y;
+        float denom = b.y + b.x * r;
+        return make_float2((a.x * r + a.y) / denom, (a.y * r - a.x) / denom);
+    }
 }
 
 __device__ __forceinline__ numr_complex64 complex64_neg(numr_complex64 a) {
@@ -147,7 +151,7 @@ __device__ __forceinline__ numr_complex64 complex64_conj(numr_complex64 a) {
 }
 
 __device__ __forceinline__ float complex64_abs(numr_complex64 a) {
-    return sqrtf(a.x * a.x + a.y * a.y);
+    return hypotf(a.x, a.y);
 }
 
 __device__ __forceinline__ float complex64_abs_squared(numr_complex64 a) {
@@ -158,13 +162,9 @@ __device__ __forceinline__ float complex64_angle(numr_complex64 a) {
     return atan2f(a.y, a.x);
 }
 
-// Reciprocal: 1/z = conj(z)/|z|²
+// Reciprocal: 1/z using Smith's scaled division; returns (NaN, NaN) at 0.
 __device__ __forceinline__ numr_complex64 complex64_recip(numr_complex64 a) {
-    float mag_sq = a.x * a.x + a.y * a.y;
-    if (mag_sq == 0.0f) {
-        return make_float2(NUMR_INF_F, NUMR_INF_F);
-    }
-    return make_float2(a.x / mag_sq, -a.y / mag_sq);
+    return complex64_div(make_float2(1.0f, 0.0f), a);
 }
 
 // Square: z² = (a+bi)² = a² - b² + 2abi
@@ -190,6 +190,9 @@ __device__ __forceinline__ numr_complex64 complex64_log(numr_complex64 a) {
 
 // Square root (principal branch)
 __device__ __forceinline__ numr_complex64 complex64_sqrt(numr_complex64 a) {
+    if (isinf(a.y)) {
+        return make_float2(NUMR_INF_F, a.y);
+    }
     // The smaller part comes from the larger one, as |z| - |re| cancels.
     float larger = sqrtf((hypotf(a.x, a.y) + fabsf(a.x)) / 2.0f);
     if (larger == 0.0f) {
@@ -219,15 +222,20 @@ __device__ __forceinline__ numr_complex128 complex128_mul(numr_complex128 a, num
     );
 }
 
+// Smith's scaled complex division avoiding overflow/underflow.
 __device__ __forceinline__ numr_complex128 complex128_div(numr_complex128 a, numr_complex128 b) {
-    double denom = b.x * b.x + b.y * b.y;
-    if (denom == 0.0) {
+    if (b.x == 0.0 && b.y == 0.0) {
         return make_double2(NUMR_NAN, NUMR_NAN);
     }
-    return make_double2(
-        (a.x * b.x + a.y * b.y) / denom,
-        (a.y * b.x - a.x * b.y) / denom
-    );
+    if (fabs(b.x) >= fabs(b.y)) {
+        double r = b.y / b.x;
+        double denom = b.x + b.y * r;
+        return make_double2((a.x + a.y * r) / denom, (a.y - a.x * r) / denom);
+    } else {
+        double r = b.x / b.y;
+        double denom = b.y + b.x * r;
+        return make_double2((a.x * r + a.y) / denom, (a.y * r - a.x) / denom);
+    }
 }
 
 __device__ __forceinline__ numr_complex128 complex128_neg(numr_complex128 a) {
@@ -239,7 +247,7 @@ __device__ __forceinline__ numr_complex128 complex128_conj(numr_complex128 a) {
 }
 
 __device__ __forceinline__ double complex128_abs(numr_complex128 a) {
-    return sqrt(a.x * a.x + a.y * a.y);
+    return hypot(a.x, a.y);
 }
 
 __device__ __forceinline__ double complex128_abs_squared(numr_complex128 a) {
@@ -250,12 +258,9 @@ __device__ __forceinline__ double complex128_angle(numr_complex128 a) {
     return atan2(a.y, a.x);
 }
 
+// Reciprocal: 1/z using Smith's scaled division; returns (NaN, NaN) at 0.
 __device__ __forceinline__ numr_complex128 complex128_recip(numr_complex128 a) {
-    double mag_sq = a.x * a.x + a.y * a.y;
-    if (mag_sq == 0.0) {
-        return make_double2(NUMR_INF, NUMR_INF);
-    }
-    return make_double2(a.x / mag_sq, -a.y / mag_sq);
+    return complex128_div(make_double2(1.0, 0.0), a);
 }
 
 __device__ __forceinline__ numr_complex128 complex128_square(numr_complex128 a) {
@@ -277,6 +282,9 @@ __device__ __forceinline__ numr_complex128 complex128_log(numr_complex128 a) {
 }
 
 __device__ __forceinline__ numr_complex128 complex128_sqrt(numr_complex128 a) {
+    if (isinf(a.y)) {
+        return make_double2(NUMR_INF, a.y);
+    }
     // The smaller part comes from the larger one, as |z| - |re| cancels.
     double larger = sqrt((hypot(a.x, a.y) + fabs(a.x)) / 2.0);
     if (larger == 0.0) {

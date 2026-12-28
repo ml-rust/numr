@@ -594,3 +594,80 @@ fn test_complex64_and_complex128_broadcast_parity() {
         }
     });
 }
+
+#[test]
+fn test_complex_recip_zero_and_extreme_magnitude_parity() {
+    fn check_c64<R, C>(client: &C, device: &R::Device, label: &str)
+    where
+        R: numr::runtime::Runtime<DType = numr::dtype::DType>,
+        C: numr::ops::UnaryOps<R> + numr::runtime::RuntimeClient<R>,
+    {
+        let input = Tensor::<R>::from_slice(
+            &[Complex64::new(0.0, 0.0), Complex64::new(3e20, 4e20)],
+            &[2],
+            device,
+        )
+        .unwrap();
+        let recip = client.recip(&input).unwrap().to_vec::<Complex64>();
+        assert!(
+            recip[0].re.is_nan() && recip[0].im.is_nan(),
+            "{label} recip(0): {recip:?}"
+        );
+        assert!(
+            (recip[1].re - 1.2e-21).abs() < 1e-25 && (recip[1].im + 1.6e-21).abs() < 1e-25,
+            "{label} recip(3e20+4e20i): {recip:?}"
+        );
+        let log = client.log(&input).unwrap().to_vec::<Complex64>();
+        assert!(
+            (log[1].re - (5e20f32).ln()).abs() < 1e-4,
+            "{label} log(3e20+4e20i): {log:?}"
+        );
+        let inf_im =
+            Tensor::<R>::from_slice(&[Complex64::new(1.0, f32::INFINITY)], &[1], device).unwrap();
+        let sqrt_inf = client.sqrt(&inf_im).unwrap().to_vec::<Complex64>();
+        assert!(
+            sqrt_inf[0].re.is_infinite() && sqrt_inf[0].im.is_infinite(),
+            "{label} sqrt(1+inf*i): {sqrt_inf:?}"
+        );
+    }
+
+    let cpu_device = CpuDevice::new();
+    let cpu_client = CpuRuntime::default_client(&cpu_device);
+    check_c64::<CpuRuntime, _>(&cpu_client, &cpu_device, "cpu");
+
+    #[cfg(feature = "cuda")]
+    with_cuda_backend(|client, device| {
+        check_c64::<numr::runtime::cuda::CudaRuntime, _>(&client, &device, "cuda");
+        let z128 = Tensor::<numr::runtime::cuda::CudaRuntime>::from_slice(
+            &[
+                numr::dtype::Complex128::new(0.0, 0.0),
+                numr::dtype::Complex128::new(3e200, 4e200),
+                numr::dtype::Complex128::new(3e-200, 4e-200),
+            ],
+            &[3],
+            &device,
+        )
+        .unwrap();
+        let r128 = client
+            .recip(&z128)
+            .unwrap()
+            .to_vec::<numr::dtype::Complex128>();
+        assert!(
+            r128[0].re.is_nan() && r128[0].im.is_nan(),
+            "cuda c128 recip(0): {r128:?}"
+        );
+        assert!(
+            (r128[1].re - 1.2e-201).abs() < 1e-215,
+            "cuda c128 recip(1e200): {r128:?}"
+        );
+        assert!(
+            (r128[2].re - 1.2e199).abs() / 1.2e199 < 1e-12,
+            "cuda c128 recip(1e-200): {r128:?}"
+        );
+    });
+
+    #[cfg(feature = "wgpu")]
+    with_wgpu_backend(|client, device| {
+        check_c64::<numr::runtime::wgpu::WgpuRuntime, _>(&client, &device, "wgpu");
+    });
+}

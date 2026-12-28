@@ -300,3 +300,50 @@ fn real_only_ops_refuse_complex_dtypes() {
     check_dtype!(Complex64, numr::dtype::DType::Complex64, Complex64::new);
     check_dtype!(Complex128, numr::dtype::DType::Complex128, Complex128::new);
 }
+
+/// Extreme magnitudes must not overflow `re^2 + im^2`, and `recip(0)` /
+/// `rsqrt(0)` must return `(NaN, NaN)` consistently.
+#[test]
+fn complex_extreme_magnitudes_and_zero_recip_rsqrt() {
+    let device = CpuDevice::new();
+    let client = CpuRuntime::default_client(&device);
+
+    // Complex64: 1e20 overflows f32 squaring (1e40 > f32::MAX ~ 3.4e38).
+    let z64 = Tensor::<CpuRuntime>::from_slice(
+        &[Complex64::new(0.0, 0.0), Complex64::new(3e20, 4e20)],
+        &[2],
+        &device,
+    )
+    .unwrap();
+    let r64 = client.recip(&z64).unwrap().to_vec::<Complex64>();
+    assert!(r64[0].re.is_nan() && r64[0].im.is_nan(), "{r64:?}");
+    assert!((r64[1].re - 1.2e-21).abs() < 1e-26, "{r64:?}");
+    assert!((r64[1].im + 1.6e-21).abs() < 1e-26, "{r64:?}");
+    let rs64 = client.rsqrt(&z64).unwrap().to_vec::<Complex64>();
+    assert!(rs64[0].re.is_nan() && rs64[0].im.is_nan(), "{rs64:?}");
+    let l64 = client.log(&z64).unwrap().to_vec::<Complex64>();
+    assert!((l64[1].re - (5e20f32).ln()).abs() < 1e-4, "{l64:?}");
+
+    // Complex128: 1e200 overflows f64 squaring, 1e-200 underflows it.
+    let z128 = Tensor::<CpuRuntime>::from_slice(
+        &[
+            Complex128::new(0.0, 0.0),
+            Complex128::new(3e200, 4e200),
+            Complex128::new(3e-200, 4e-200),
+        ],
+        &[3],
+        &device,
+    )
+    .unwrap();
+    let r128 = client.recip(&z128).unwrap().to_vec::<Complex128>();
+    assert!(r128[0].re.is_nan() && r128[0].im.is_nan(), "{r128:?}");
+    assert!((r128[1].re - 1.2e-201).abs() < 1e-215, "{r128:?}");
+    assert!((r128[1].im + 1.6e-201).abs() < 1e-215, "{r128:?}");
+    assert!((r128[2].re - 1.2e199).abs() / 1.2e199 < 1e-12, "{r128:?}");
+    assert!((r128[2].im + 1.6e199).abs() / 1.6e199 < 1e-12, "{r128:?}");
+    let rs128 = client.rsqrt(&z128).unwrap().to_vec::<Complex128>();
+    assert!(rs128[0].re.is_nan() && rs128[0].im.is_nan(), "{rs128:?}");
+    let l128 = client.log(&z128).unwrap().to_vec::<Complex128>();
+    assert!((l128[1].re - (5e200f64).ln()).abs() < 1e-12, "{l128:?}");
+    assert!((l128[2].re - (5e-200f64).ln()).abs() < 1e-12, "{l128:?}");
+}

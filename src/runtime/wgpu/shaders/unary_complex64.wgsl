@@ -11,7 +11,10 @@ struct UnaryParams {
 // The principal square root. The smaller part comes from the larger one, as
 // |z| - |re| cancels.
 fn complex_sqrt(z: vec2<f32>) -> vec2<f32> {
-    let larger = sqrt((length(z) + abs(z.x)) / 2.0);
+    if ((bitcast<u32>(z.y) & 0x7fffffffu) == 0x7f800000u) {
+        return vec2<f32>(bitcast<f32>(0x7f800000u), z.y);
+    }
+    let larger = sqrt((complex_hypot(z) + abs(z.x)) / 2.0);
     if (larger == 0.0) {
         return vec2<f32>(0.0, 0.0);
     }
@@ -80,7 +83,7 @@ fn log_complex64(
     let idx = gid.x + gid.y * nwg.x * 256u;
     if (idx < unary_params.numel) {
         let z = unary_a[idx];
-        unary_out[idx] = vec2<f32>(log(length(z)), complex_angle(z));
+        unary_out[idx] = vec2<f32>(log(complex_hypot(z)), complex_angle(z));
     }
 }
 

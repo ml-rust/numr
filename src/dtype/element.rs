@@ -638,15 +638,30 @@ impl Element for super::complex::Complex64 {
     const DTYPE: DType = DType::Complex64;
 
     /// Returns magnitude (|z|) - this is a lossy conversion.
-    /// For the real part, use `.re` directly.
+    ///
+    /// Complex values must not pass through scalar `f64` conversion in
+    /// generic kernels. Use `.re`, `.im`, or `.magnitude()` explicitly.
     #[inline]
+    #[track_caller]
     fn to_f64(self) -> f64 {
+        debug_assert!(
+            false,
+            "Element::to_f64 called on Complex64; use .re, .im, or .magnitude()"
+        );
         self.magnitude() as f64
     }
 
-    /// Creates a real complex number (im = 0)
+    /// Creates a real complex number (im = 0).
+    ///
+    /// Complex values must not pass through scalar `f64` conversion in
+    /// generic kernels. Use `Complex64::new(re, im)` explicitly.
     #[inline]
+    #[track_caller]
     fn from_f64(v: f64) -> Self {
+        debug_assert!(
+            false,
+            "Element::from_f64 called on Complex64; use Complex64::new(re, im)"
+        );
         Self::new(v as f32, 0.0)
     }
 
@@ -665,15 +680,30 @@ impl Element for super::complex::Complex128 {
     const DTYPE: DType = DType::Complex128;
 
     /// Returns magnitude (|z|) - this is a lossy conversion.
-    /// For the real part, use `.re` directly.
+    ///
+    /// Complex values must not pass through scalar `f64` conversion in
+    /// generic kernels. Use `.re`, `.im`, or `.magnitude()` explicitly.
     #[inline]
+    #[track_caller]
     fn to_f64(self) -> f64 {
+        debug_assert!(
+            false,
+            "Element::to_f64 called on Complex128; use .re, .im, or .magnitude()"
+        );
         self.magnitude()
     }
 
-    /// Creates a real complex number (im = 0)
+    /// Creates a real complex number (im = 0).
+    ///
+    /// Complex values must not pass through scalar `f64` conversion in
+    /// generic kernels. Use `Complex128::new(re, im)` explicitly.
     #[inline]
+    #[track_caller]
     fn from_f64(v: f64) -> Self {
+        debug_assert!(
+            false,
+            "Element::from_f64 called on Complex128; use Complex128::new(re, im)"
+        );
         Self::new(v, 0.0)
     }
 

@@ -113,6 +113,9 @@ pub trait IndexingOps<R: Runtime> {
     /// For a 3D tensor with dim=1:
     /// `` `out[i][index[i][j][k]][k] = src[i][j][k]` ``
     ///
+    /// When `index` contains duplicate target positions along `dim`, the
+    /// winning value is unspecified on parallel GPU backends.
+    ///
     /// # Arguments
     ///
     /// * `a` - Input tensor (values to scatter into)
