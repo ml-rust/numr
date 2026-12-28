@@ -41,6 +41,7 @@ pub struct NexarNetCommunicator {
 
 impl NexarNetCommunicator {
     /// Wrap an existing nexar `SyncClient`.
+    #[cfg(feature = "nexar-interop")]
     pub fn new(client: nexar::SyncClient) -> Self {
         Self { client }
     }
@@ -147,11 +148,11 @@ impl Communicator for NexarNetCommunicator {
 
     fn split(&self, color: u32, key: u32) -> Result<Option<Box<dyn Communicator>>> {
         let sub = self.client.split(color, key).map_err(map_err)?;
-        Ok(Some(Box::new(NexarNetCommunicator::new(sub))))
+        Ok(Some(Box::new(Self { client: sub })))
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "nexar-interop"))]
 mod tests {
     use super::*;
 

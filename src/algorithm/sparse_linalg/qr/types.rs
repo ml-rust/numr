@@ -100,6 +100,7 @@ impl QrSymbolic {
 
 /// Configuration for sparse QR factorization
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct QrOptions {
     /// Tolerance for rank detection (default: 1e-12), as a share of the largest
     /// column. A column whose part outside the earlier ones is no longer than

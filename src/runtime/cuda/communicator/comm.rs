@@ -161,6 +161,7 @@ impl NcclCommunicator {
     }
 
     #[cfg(not(feature = "cuda-raw-interop"))]
+    #[cfg_attr(not(feature = "cuda-raw-interop"), allow(dead_code))]
     pub(crate) fn stream(&self) -> &Arc<CudaStream> {
         &self.stream
     }

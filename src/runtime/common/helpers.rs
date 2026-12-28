@@ -318,7 +318,7 @@ pub fn compute_broadcast_shape<R: Runtime<DType = DType>>(
 
 /// What a validated `copy_into` has left to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CopyIntoPlan {
+pub(crate) enum CopyIntoPlan {
     /// No element moves: the tensors are empty or `out` is the same view as `src`.
     Skip,
     /// Copy every logical element of `src` to `out`.

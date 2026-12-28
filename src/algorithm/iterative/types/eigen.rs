@@ -22,6 +22,7 @@ pub enum WhichEigenvalues {
 
 /// Configuration options for sparse eigensolvers (Lanczos and Arnoldi)
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SparseEigOptions {
     /// Maximum number of iterations (default: 1000)
     pub max_iter: usize,

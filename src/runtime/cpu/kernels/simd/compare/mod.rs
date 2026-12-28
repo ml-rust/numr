@@ -24,5 +24,5 @@ mod scalar;
 
 pub use dispatch::{compare_f32, compare_f64};
 #[cfg(feature = "f16")]
-pub use half::{compare_bf16, compare_f16};
+pub(super) use half::{compare_bf16, compare_f16};
 pub use scalar::{compare_scalar_f32, compare_scalar_f64};

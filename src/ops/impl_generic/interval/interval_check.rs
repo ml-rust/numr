@@ -9,7 +9,7 @@ use crate::tensor::Tensor;
 
 /// Binary interval operation selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IntervalBinary {
+pub(crate) enum IntervalBinary {
     /// `a + b`.
     Add,
     /// `a - b`.

@@ -23,5 +23,5 @@ mod scalar;
 
 pub use dispatch::*;
 #[cfg(feature = "f16")]
-pub use half::*;
+pub(super) use half::*;
 pub use scalar::*;

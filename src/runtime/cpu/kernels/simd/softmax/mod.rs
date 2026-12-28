@@ -30,4 +30,4 @@ mod scalar;
 
 pub use dispatch::{softmax_f32, softmax_f64};
 #[cfg(feature = "f16")]
-pub use half::{softmax_bf16, softmax_f16};
+pub(super) use half::{softmax_bf16, softmax_f16};

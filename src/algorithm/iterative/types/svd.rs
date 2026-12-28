@@ -16,6 +16,7 @@ pub enum WhichSingularValues {
 
 /// Configuration options for sparse SVD (Lanczos bidiagonalization)
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SvdsOptions {
     /// Maximum number of iterations (default: 1000)
     pub max_iter: usize,

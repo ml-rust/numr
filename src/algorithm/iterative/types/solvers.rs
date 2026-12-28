@@ -12,6 +12,7 @@ use super::common::{ConvergenceReason, GmresDiagnostics, PreconditionerType};
 
 /// Configuration options for GMRES solver
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct GmresOptions {
     /// Maximum number of iterations (default: 1000)
     pub max_iter: usize,
@@ -63,6 +64,7 @@ pub struct GmresResult<R: Runtime> {
 
 /// Configuration options for BiCGSTAB solver
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct BiCgStabOptions {
     /// Maximum number of iterations (default: 1000)
     pub max_iter: usize,
@@ -104,6 +106,7 @@ pub struct BiCgStabResult<R: Runtime> {
 
 /// Configuration options for Conjugate Gradient solver
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CgOptions {
     /// Maximum number of iterations (default: 1000)
     pub max_iter: usize,
@@ -145,6 +148,7 @@ pub struct CgResult<R: Runtime> {
 
 /// Configuration options for MINRES solver
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MinresOptions {
     /// Maximum number of iterations (default: 1000)
     pub max_iter: usize,
@@ -186,6 +190,7 @@ pub struct MinresResult<R: Runtime> {
 
 /// Configuration options for CGS (Conjugate Gradient Squared) solver
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CgsOptions {
     /// Maximum number of iterations (default: 1000)
     pub max_iter: usize,
@@ -255,6 +260,7 @@ pub struct AdaptiveGmresResult<R: Runtime> {
 /// LGMRES augments the Krylov subspace with error approximation vectors
 /// from previous restart cycles, accelerating convergence across restarts.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct LgmresOptions {
     /// Maximum number of iterations (default: 1000)
     pub max_iter: usize,
@@ -305,6 +311,7 @@ pub struct LgmresResult<R: Runtime> {
 /// QMR uses coupled two-term Lanczos with QR factorization for
 /// non-symmetric systems. More stable than BiCGSTAB for some problems.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct QmrOptions {
     /// Maximum number of iterations (default: 1000)
     pub max_iter: usize,
@@ -349,6 +356,7 @@ pub struct QmrResult<R: Runtime> {
 /// Iterates x_{k+1} = x_k + omega * D^{-1} * (b - A*x_k) where D = diag(A).
 /// Best for diagonally dominant systems or as a smoother for multigrid.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct JacobiOptions {
     /// Maximum number of iterations (default: 1000)
     pub max_iter: usize,
@@ -396,6 +404,7 @@ pub struct JacobiResult<R: Runtime> {
 /// SOR performs a forward sweep with relaxation parameter omega.
 /// omega = 1 is Gauss-Seidel. 1 < omega < 2 is over-relaxation.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SorOptions {
     /// Maximum number of iterations (default: 1000)
     pub max_iter: usize,

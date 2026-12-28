@@ -12,7 +12,7 @@
 
 /// Source-index mode of one spatial axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum NearestAxis {
+pub(crate) enum NearestAxis {
     /// Output size equals input size: `src = dst`.
     Identity,
     /// Output size is twice the input size: `src = dst >> 1`.

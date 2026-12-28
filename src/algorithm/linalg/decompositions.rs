@@ -331,6 +331,7 @@ pub struct TuckerDecomposition<R: Runtime> {
 
 /// Options for Tucker decomposition algorithms.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct TuckerOptions {
     /// Maximum number of iterations for iterative algorithms (ALS, HOOI).
     /// Default: 100
@@ -441,6 +442,7 @@ pub struct CpDecomposition<R: Runtime> {
 
 /// Options for CP/PARAFAC decomposition algorithms.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CpOptions {
     /// Maximum number of iterations for ALS.
     /// Default: 100

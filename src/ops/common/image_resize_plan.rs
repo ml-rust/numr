@@ -25,7 +25,7 @@ const OP: &str = "resize";
 
 /// Window rule of one pass. Kernels receive [`ResizeMode::kernel_mode`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResizeMode {
+pub(crate) enum ResizeMode {
     /// Copy the source element. The axis keeps its size.
     Copy,
     /// 2-tap linear interpolation, `antialias=False`.
@@ -72,7 +72,7 @@ pub struct ResizeStep {
 
 /// Pass schedule of one resize call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResizeSchedule {
+pub(crate) enum ResizeSchedule {
     /// One pass from the input to the output.
     One(ResizeStep),
     /// A W pass into an intermediate of extents `[N, C, H_in, W_out]` in the

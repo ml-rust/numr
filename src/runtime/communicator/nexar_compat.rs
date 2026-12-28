@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 /// Maps a numr `DType` to a nexar `DataType`.
 ///
 /// Returns `Err` for types nexar doesn't support (Complex, Bool, FP8, I16, U16).
-pub fn to_nexar_dtype(dtype: DType) -> Result<nexar::DataType> {
+pub(super) fn to_nexar_dtype(dtype: DType) -> Result<nexar::DataType> {
     match dtype {
         DType::F32 => Ok(nexar::DataType::F32),
         DType::F64 => Ok(nexar::DataType::F64),
@@ -26,7 +26,7 @@ pub fn to_nexar_dtype(dtype: DType) -> Result<nexar::DataType> {
 }
 
 /// Maps a numr `ReduceOp` to a nexar `ReduceOp`.
-pub fn to_nexar_op(op: ReduceOp) -> nexar::ReduceOp {
+pub(super) fn to_nexar_op(op: ReduceOp) -> nexar::ReduceOp {
     match op {
         ReduceOp::Sum => nexar::ReduceOp::Sum,
         ReduceOp::Prod => nexar::ReduceOp::Prod,

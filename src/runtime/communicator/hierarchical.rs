@@ -48,11 +48,13 @@ pub struct HierarchicalCommunicator {
 
 impl HierarchicalCommunicator {
     /// Wrap an existing `HierarchicalComm` with a tokio runtime for async→sync bridging.
+    #[cfg(feature = "nexar-interop")]
     pub fn new(comm: nexar_nccl::HierarchicalComm, rt: tokio::runtime::Runtime) -> Self {
         Self { comm, rt }
     }
 
     /// Reference to the underlying hierarchical communicator.
+    #[cfg(feature = "nexar-interop")]
     pub fn inner(&self) -> &nexar_nccl::HierarchicalComm {
         &self.comm
     }

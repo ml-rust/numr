@@ -47,6 +47,8 @@
 //! - `rayon` (default): Multi-threaded CPU operations
 //! - `f16`: Half-precision floats (F16, BF16)
 //! - `sparse`: Sparse tensor formats (CSR, CSC, COO)
+//! - `distributed` / `distributed-gpu`: Multi-node collectives without raw `nexar` types in the SemVer-covered API
+//! - `nexar-interop`: Opt-in raw `nexar` / `nexar-nccl` constructors and accessors (SemVer-exempt)
 
 #![warn(missing_docs)]
 #![warn(clippy::all)]

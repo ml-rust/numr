@@ -28,7 +28,7 @@ mod half;
 pub use dispatch::{logsumexp_f32, logsumexp_f64};
 
 #[cfg(feature = "f16")]
-pub use half::{logsumexp_bf16, logsumexp_f16};
+pub(super) use half::{logsumexp_bf16, logsumexp_f16};
 
 #[cfg(test)]
 mod limits_tests;

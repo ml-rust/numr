@@ -28,13 +28,15 @@ pub mod parity_interval;
 pub mod parity_values;
 pub mod validate;
 
-pub use expansion_check::{ExpansionBinary, check_expansions, require_basic, require_fused};
+pub(crate) use expansion_check::ExpansionBinary;
+pub use expansion_check::{check_expansions, require_basic, require_fused};
 #[cfg(feature = "wgpu")]
 pub use expansion_impl::{
     expansion_binary_impl, expansion_flag_impl, expansion_from_interval_impl,
     expansion_interval_impl, expansion_normalize_impl, expansion_point_impl,
 };
-pub use interval_check::{IntervalBinary, binary_shape, check_binary, interval_status_impl};
+pub(crate) use interval_check::IntervalBinary;
+pub use interval_check::{binary_shape, check_binary, interval_status_impl};
 #[cfg(feature = "wgpu")]
 pub use interval_impl::{
     interval_binary_impl, interval_capture_impl, interval_flag_bounds_impl,

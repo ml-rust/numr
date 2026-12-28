@@ -15,7 +15,7 @@ use crate::tensor::Tensor;
 
 /// Source map of one image op in canonical coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ImageMap {
+pub(crate) enum ImageMap {
     /// `in[n, c·r² + (h % r)·r + w % r, h / r, w / r]`.
     Shuffle {
         /// Upscale factor `r`.

@@ -9,7 +9,7 @@ use crate::tensor::Tensor;
 
 /// Expansion operation selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExpansionBinary {
+pub(crate) enum ExpansionBinary {
     /// Center sum.
     Add,
     /// Center difference.

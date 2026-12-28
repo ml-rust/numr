@@ -15,6 +15,7 @@ pub enum AmgCycleType {
 
 /// Configuration options for AMG (Algebraic Multigrid) preconditioner
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct AmgOptions {
     /// Maximum number of multigrid levels (default: 25)
     pub max_levels: usize,

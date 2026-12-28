@@ -9,7 +9,7 @@ use crate::tensor::Tensor;
 
 /// Activation operation kind for kernel dispatch
 #[derive(Copy, Clone)]
-pub enum ActivationOp {
+pub(crate) enum ActivationOp {
     Relu,
     Sigmoid,
     Silu,
@@ -18,7 +18,7 @@ pub enum ActivationOp {
 
 /// Parametric activation operation kind (activations that take a scalar parameter)
 #[derive(Copy, Clone)]
-pub enum ParametricActivationOp {
+pub(crate) enum ParametricActivationOp {
     /// LeakyReLU: x if x > 0, else negative_slope * x
     LeakyRelu,
     /// ELU: x if x > 0, else alpha * (exp(x) - 1)
@@ -82,7 +82,7 @@ pub fn activation_op_impl(
 /// Fused activation-mul operation kind
 #[derive(Copy, Clone)]
 #[allow(clippy::enum_variant_names)]
-pub enum FusedActivationMulOp {
+pub(crate) enum FusedActivationMulOp {
     SiluMul,
     GeluMul,
     ReluMul,

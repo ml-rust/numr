@@ -171,6 +171,7 @@ impl Default for StagnationParams {
 
 /// Configuration for adaptive preconditioning in GMRES
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct AdaptivePreconditionerOptions {
     /// Initial ILU fill level (default: ILU(0))
     pub initial_level: IluFillLevel,

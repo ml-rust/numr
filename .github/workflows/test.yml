@@ -56,7 +56,7 @@ jobs:
 
   semver:
     name: SemVer Check
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,11 +64,11 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
 
-      - name: Check SemVer (default + f16,fp8,sparse,wgpu)
+      - name: Check SemVer (default + f16,fp8,sparse,wgpu,distributed)
         uses: obi1kenobi/cargo-semver-checks-action@v2
         with:
           feature-group: only-explicit-features
-          features: rayon,f16,fp8,sparse,wgpu
+          features: rayon,f16,fp8,sparse,wgpu,distributed
 
   test:
     name: Test (${{ matrix.os }})

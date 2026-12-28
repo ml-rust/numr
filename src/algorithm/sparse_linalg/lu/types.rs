@@ -112,6 +112,7 @@ impl LuSymbolic {
 
 /// Configuration for sparse LU factorization
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct LuOptions {
     /// Pivot tolerance for partial pivoting (default: 1.0 = full pivoting)
     /// Values in [0, 1] where 0 = no pivoting, 1 = always choose largest

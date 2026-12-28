@@ -21,4 +21,4 @@ mod scalar;
 
 pub use dispatch::{where_f32, where_f64};
 #[cfg(feature = "f16")]
-pub use half::{where_bf16, where_f16};
+pub(super) use half::{where_bf16, where_f16};

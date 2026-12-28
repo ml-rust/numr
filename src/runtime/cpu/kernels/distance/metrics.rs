@@ -178,7 +178,7 @@ pub unsafe fn cosine<T: Element, A: DistAcc<T>>(a: *const T, b: *const T, d: usi
 /// about 1.8e19 and flushes to zero once it falls below about 3.7e-23, while
 /// the roots stay in range.
 #[inline]
-pub fn cosine_from_sums<A: num_traits::Float>(dot: A, norm_a: A, norm_b: A) -> A {
+pub(crate) fn cosine_from_sums<A: num_traits::Float>(dot: A, norm_a: A, norm_b: A) -> A {
     let denom = norm_a.sqrt() * norm_b.sqrt();
     if denom.is_zero() {
         A::zero()

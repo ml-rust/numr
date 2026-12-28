@@ -24,10 +24,8 @@ pub mod snake;
 pub mod unary;
 
 // Re-export all helper functions
-pub use activation::{
-    ActivationOp, FusedActivationMulOp, activation_op_impl, elu_impl, fused_activation_mul_impl,
-    leaky_relu_impl,
-};
+pub(crate) use activation::{ActivationOp, FusedActivationMulOp};
+pub use activation::{activation_op_impl, elu_impl, fused_activation_mul_impl, leaky_relu_impl};
 pub use binary::{binary_op_impl, binary_op_into_impl};
 pub use bincount::{bincount_impl, bincount_with_len_impl};
 pub use color::{

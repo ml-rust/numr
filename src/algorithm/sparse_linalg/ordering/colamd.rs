@@ -25,6 +25,7 @@ use crate::error::{Error, Result};
 
 /// Options for COLAMD algorithm.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ColamdOptions {
     /// Dense row threshold: rows with more than dense_row_threshold * n_cols
     /// nonzeros are considered dense and ignored in degree computation.

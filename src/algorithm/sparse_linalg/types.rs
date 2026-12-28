@@ -28,6 +28,7 @@ pub struct IluDecomposition<R: Runtime> {
 
 /// Configuration for ILU factorization
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct IluOptions {
     /// Tolerance for dropping small values (default: 0.0, keep all)
     pub drop_tolerance: f64,
@@ -111,6 +112,7 @@ pub struct IcDecomposition<R: Runtime> {
 
 /// Configuration for IC factorization
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct IcOptions {
     /// Tolerance for dropping small values (default: 0.0, keep all)
     pub drop_tolerance: f64,
@@ -190,6 +192,7 @@ impl std::fmt::Display for IluFillLevel {
 
 /// Configuration for ILU(k) factorization
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct IlukOptions {
     /// Fill level (0, 1, 2, or 3)
     pub fill_level: IluFillLevel,

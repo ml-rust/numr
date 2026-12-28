@@ -20,6 +20,6 @@ pub use dispatch::{
     cumprod_strided_f32, cumprod_strided_f64, cumsum_strided_f32, cumsum_strided_f64,
 };
 #[cfg(feature = "f16")]
-pub use half::{
+pub(super) use half::{
     cumprod_strided_bf16, cumprod_strided_f16, cumsum_strided_bf16, cumsum_strided_f16,
 };
