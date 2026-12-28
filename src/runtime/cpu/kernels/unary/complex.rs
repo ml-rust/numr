@@ -43,11 +43,19 @@ fn complex_sqrt(re: f64, im: f64) -> (f64, f64) {
     if im.is_infinite() {
         return (f64::INFINITY, im);
     }
-    let larger = ((re.hypot(im) + re.abs()) / 2.0).sqrt();
+    let scale_down = re.abs().max(im.abs()) > f64::MAX / 4.0;
+    let (sre, sim, unscale) = if scale_down {
+        (re * 0.25, im * 0.25, 2.0)
+    } else {
+        (re, im, 1.0)
+    };
+    let larger = ((sre.hypot(sim) + sre.abs()) / 2.0).sqrt();
     if larger == 0.0 {
         return (0.0, im);
     }
-    let smaller = im.abs() / (2.0 * larger);
+    let smaller = sim.abs() / (2.0 * larger);
+    let larger = larger * unscale;
+    let smaller = smaller * unscale;
     if re >= 0.0 {
         (larger, smaller.copysign(im))
     } else {
@@ -87,6 +95,11 @@ fn complex_div(nr: f64, ni: f64, dr: f64, di: f64) -> (f64, f64) {
     if dr == 0.0 && di == 0.0 {
         return (f64::NAN, f64::NAN);
     }
+    let (nr, ni, dr, di) = if dr.abs().max(di.abs()) > f64::MAX / 4.0 {
+        (nr * 0.5, ni * 0.5, dr * 0.5, di * 0.5)
+    } else {
+        (nr, ni, dr, di)
+    };
     if dr.abs() >= di.abs() {
         let r = di / dr;
         let denom = dr + di * r;
@@ -140,13 +153,12 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
         // For operations that don't have natural complex extensions,
         // apply to magnitude and return as real
         _ => {
-            let mag = re.hypot(im);
             let result = match op {
-                UnaryOp::Floor => mag.floor(),
-                UnaryOp::Ceil => mag.ceil(),
-                UnaryOp::Round => mag.round(),
-                UnaryOp::RoundTiesEven => mag.round_ties_even(),
-                UnaryOp::Trunc => mag.trunc(),
+                UnaryOp::Floor => re.hypot(im).floor(),
+                UnaryOp::Ceil => re.hypot(im).ceil(),
+                UnaryOp::Round => re.hypot(im).round(),
+                UnaryOp::RoundTiesEven => re.hypot(im).round_ties_even(),
+                UnaryOp::Trunc => re.hypot(im).trunc(),
                 UnaryOp::Rsqrt => {
                     // 1 / sqrt(z)
                     let (sr, si) = complex_sqrt(re, im);
@@ -154,6 +166,7 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
                 }
                 UnaryOp::Cbrt => {
                     // The principal root, with a third of the angle.
+                    let mag = re.hypot(im);
                     let (sin, cos) = (im.atan2(re) / 3.0).sin_cos();
                     return (mag.cbrt() * cos, mag.cbrt() * sin);
                 }
@@ -191,12 +204,12 @@ fn complex_unary_op(op: UnaryOp, re: f64, im: f64) -> (f64, f64) {
                 UnaryOp::Log2 => {
                     // log2(z) = log(z) / ln(2)
                     let ln2 = std::f64::consts::LN_2;
-                    return (mag.ln() / ln2, im.atan2(re) / ln2);
+                    return (re.hypot(im).ln() / ln2, im.atan2(re) / ln2);
                 }
                 UnaryOp::Log10 => {
                     // log10(z) = log(z) / ln(10)
                     let ln10 = std::f64::consts::LN_10;
-                    return (mag.ln() / ln10, im.atan2(re) / ln10);
+                    return (re.hypot(im).ln() / ln10, im.atan2(re) / ln10);
                 }
                 UnaryOp::Log1p => {
                     // log(1 + z) = log((1+re) + im*i)

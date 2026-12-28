@@ -346,4 +346,162 @@ fn complex_extreme_magnitudes_and_zero_recip_rsqrt() {
     let l128 = client.log(&z128).unwrap().to_vec::<Complex128>();
     assert!((l128[1].re - (5e200f64).ln()).abs() < 1e-12, "{l128:?}");
     assert!((l128[2].re - (5e-200f64).ln()).abs() < 1e-12, "{l128:?}");
+
+    // Above MAX/2: Smith div/recip and complex_sqrt must prescale instead of overflowing.
+    let big64 =
+        Tensor::<CpuRuntime>::from_slice(&[Complex64::new(2e38, 2e38)], &[1], &device).unwrap();
+    let r_big64 = client.recip(&big64).unwrap().to_vec::<Complex64>();
+    assert!(
+        r_big64[0].re.is_finite()
+            && r_big64[0].im.is_finite()
+            && (r_big64[0].re - 2.5e-39).abs() / 2.5e-39 < 1e-4
+            && (r_big64[0].im + 2.5e-39).abs() / 2.5e-39 < 1e-4,
+        "c64 recip(2e38+2e38i): {r_big64:?}"
+    );
+    let s_big64 = client.sqrt(&big64).unwrap().to_vec::<Complex64>();
+    assert!(
+        s_big64[0].re.is_finite() && s_big64[0].im.is_finite() && s_big64[0].re > 1e18,
+        "c64 sqrt(2e38+2e38i): {s_big64:?}"
+    );
+
+    let big128 =
+        Tensor::<CpuRuntime>::from_slice(&[Complex128::new(1e308, 1e308)], &[1], &device).unwrap();
+    let r_big128 = client.recip(&big128).unwrap().to_vec::<Complex128>();
+    assert!(
+        r_big128[0].re.is_finite()
+            && r_big128[0].im.is_finite()
+            && (r_big128[0].re - 5e-309).abs() / 5e-309 < 1e-12
+            && (r_big128[0].im + 5e-309).abs() / 5e-309 < 1e-12,
+        "c128 recip(1e308+1e308i): {r_big128:?}"
+    );
+    let s_big128 = client.sqrt(&big128).unwrap().to_vec::<Complex128>();
+    assert!(
+        s_big128[0].re.is_finite() && s_big128[0].im.is_finite() && s_big128[0].re > 1e153,
+        "c128 sqrt(1e308+1e308i): {s_big128:?}"
+    );
+}
+
+#[test]
+fn complex_predicates_utility_empty_reduce_and_nonzero() {
+    use numr::dtype::DType;
+    use numr::error::Error;
+    use numr::ops::{SortingOps, UtilityOps};
+
+    let device = CpuDevice::new();
+    let client = CpuRuntime::default_client(&device);
+
+    // isnan / isinf / isfinite on Complex64 & Complex128 without debug_assert! panic.
+    let c64 = Tensor::<CpuRuntime>::from_slice(
+        &[
+            Complex64::new(f32::NAN, f32::INFINITY),
+            Complex64::new(1.0, f32::NAN),
+            Complex64::new(f32::INFINITY, 0.0),
+            Complex64::new(1.0, 2.0),
+        ],
+        &[4],
+        &device,
+    )
+    .unwrap();
+    assert_eq!(client.isnan(&c64).unwrap().to_vec::<u8>(), vec![1, 1, 0, 0]);
+    assert_eq!(client.isinf(&c64).unwrap().to_vec::<u8>(), vec![1, 0, 1, 0]);
+    assert_eq!(
+        client.isfinite(&c64).unwrap().to_vec::<u8>(),
+        vec![0, 0, 0, 1]
+    );
+
+    let c128 = Tensor::<CpuRuntime>::from_slice(
+        &[
+            Complex128::new(f64::NAN, f64::INFINITY),
+            Complex128::new(1.0, f64::NAN),
+            Complex128::new(f64::INFINITY, 0.0),
+            Complex128::new(1.0, 2.0),
+        ],
+        &[4],
+        &device,
+    )
+    .unwrap();
+    assert_eq!(
+        client.isnan(&c128).unwrap().to_vec::<u8>(),
+        vec![1, 1, 0, 0]
+    );
+    assert_eq!(
+        client.isinf(&c128).unwrap().to_vec::<u8>(),
+        vec![1, 0, 1, 0]
+    );
+    assert_eq!(
+        client.isfinite(&c128).unwrap().to_vec::<u8>(),
+        vec![0, 0, 0, 1]
+    );
+
+    // Integer & Bool fast paths.
+    let ints = Tensor::<CpuRuntime>::from_slice(&[-5i32, 0, 42], &[3], &device).unwrap();
+    assert_eq!(client.isnan(&ints).unwrap().to_vec::<u8>(), vec![0, 0, 0]);
+    assert_eq!(client.isinf(&ints).unwrap().to_vec::<u8>(), vec![0, 0, 0]);
+    assert_eq!(
+        client.isfinite(&ints).unwrap().to_vec::<u8>(),
+        vec![1, 1, 1]
+    );
+    let bools = Tensor::<CpuRuntime>::from_bytes(&[0u8, 1], &[2], DType::Bool, &device).unwrap();
+    assert!(matches!(
+        client.isnan(&bools),
+        Err(Error::UnsupportedDType {
+            dtype: DType::Bool,
+            ..
+        })
+    ));
+    assert!(matches!(
+        client.isinf(&bools),
+        Err(Error::UnsupportedDType {
+            dtype: DType::Bool,
+            ..
+        })
+    ));
+    assert!(matches!(
+        client.isfinite(&bools),
+        Err(Error::UnsupportedDType {
+            dtype: DType::Bool,
+            ..
+        })
+    ));
+
+    // UtilityOps: fill / eye succeed, arange / linspace refuse Complex.
+    for dt in [DType::Complex64, DType::Complex128] {
+        let filled = client.fill(&[3], 2.5, dt).unwrap();
+        assert_eq!(filled.dtype(), dt);
+        let id = client.eye(2, None, dt).unwrap();
+        assert_eq!(id.dtype(), dt);
+        assert!(matches!(
+            client.arange(0.0, 3.0, 1.0, dt),
+            Err(Error::UnsupportedDType { .. })
+        ));
+        assert!(matches!(
+            client.linspace(0.0, 1.0, 3, dt),
+            Err(Error::UnsupportedDType { .. })
+        ));
+    }
+
+    // Empty complex max/min refuse with UnsupportedDType instead of calling from_f64.
+    let empty64 = Tensor::<CpuRuntime>::empty(&[2, 0], DType::Complex64, &device).unwrap();
+    assert!(matches!(
+        client.max(&empty64, &[1], false),
+        Err(Error::UnsupportedDType { .. })
+    ));
+    assert!(matches!(
+        client.min(&empty64, &[1], false),
+        Err(Error::UnsupportedDType { .. })
+    ));
+
+    // nonzero on Complex checks (re != 0 || im != 0).
+    let nz64 = Tensor::<CpuRuntime>::from_slice(
+        &[
+            Complex64::new(0.0, 0.0),
+            Complex64::new(0.0, 1.0),
+            Complex64::new(2.0, 0.0),
+            Complex64::new(0.0, 0.0),
+        ],
+        &[4],
+        &device,
+    )
+    .unwrap();
+    assert_eq!(client.nonzero(&nz64).unwrap().to_vec::<i64>(), vec![1, 2]);
 }

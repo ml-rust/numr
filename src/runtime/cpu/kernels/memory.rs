@@ -401,15 +401,30 @@ pub unsafe fn linspace_kernel<T: Element>(out: *mut T, start: f64, stop: f64, st
 /// - `out` must be a valid pointer to `n * m` elements
 #[inline]
 pub unsafe fn eye_kernel<T: Element>(out: *mut T, n: usize, m: usize) {
-    let out_slice = std::slice::from_raw_parts_mut(out, n * m);
-
-    // Fill with zeros first
-    out_slice.fill(T::from_f64(0.0));
-
-    // Set diagonal to 1
+    use crate::dtype::{Complex64, Complex128, DType};
     let diag_len = n.min(m);
-    for i in 0..diag_len {
-        out_slice[i * m + i] = T::from_f64(1.0);
+    match T::DTYPE {
+        DType::Complex64 => {
+            let out_slice = std::slice::from_raw_parts_mut(out as *mut Complex64, n * m);
+            out_slice.fill(Complex64::new(0.0, 0.0));
+            for i in 0..diag_len {
+                out_slice[i * m + i] = Complex64::new(1.0, 0.0);
+            }
+        }
+        DType::Complex128 => {
+            let out_slice = std::slice::from_raw_parts_mut(out as *mut Complex128, n * m);
+            out_slice.fill(Complex128::new(0.0, 0.0));
+            for i in 0..diag_len {
+                out_slice[i * m + i] = Complex128::new(1.0, 0.0);
+            }
+        }
+        _ => {
+            let out_slice = std::slice::from_raw_parts_mut(out, n * m);
+            out_slice.fill(T::from_f64(0.0));
+            for i in 0..diag_len {
+                out_slice[i * m + i] = T::from_f64(1.0);
+            }
+        }
     }
 }
 

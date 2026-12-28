@@ -131,6 +131,12 @@ __device__ __forceinline__ numr_complex64 complex64_div(numr_complex64 a, numr_c
     if (b.x == 0.0f && b.y == 0.0f) {
         return make_float2(NUMR_NAN_F, NUMR_NAN_F);
     }
+    if (fmaxf(fabsf(b.x), fabsf(b.y)) > 8.507059173e37f) {
+        a.x *= 0.5f;
+        a.y *= 0.5f;
+        b.x *= 0.5f;
+        b.y *= 0.5f;
+    }
     if (fabsf(b.x) >= fabsf(b.y)) {
         float r = b.y / b.x;
         float denom = b.x + b.y * r;
@@ -193,12 +199,20 @@ __device__ __forceinline__ numr_complex64 complex64_sqrt(numr_complex64 a) {
     if (isinf(a.y)) {
         return make_float2(NUMR_INF_F, a.y);
     }
+    float sx = a.x, sy = a.y, unscale = 1.0f;
+    if (fmaxf(fabsf(a.x), fabsf(a.y)) > 8.507059173e37f) {
+        sx *= 0.25f;
+        sy *= 0.25f;
+        unscale = 2.0f;
+    }
     // The smaller part comes from the larger one, as |z| - |re| cancels.
-    float larger = sqrtf((hypotf(a.x, a.y) + fabsf(a.x)) / 2.0f);
+    float larger = sqrtf((hypotf(sx, sy) + fabsf(sx)) / 2.0f);
     if (larger == 0.0f) {
         return make_float2(0.0f, 0.0f);
     }
-    float smaller = fabsf(a.y) / (2.0f * larger);
+    float smaller = fabsf(sy) / (2.0f * larger);
+    larger *= unscale;
+    smaller *= unscale;
     if (a.x >= 0.0f) {
         return make_float2(larger, copysignf(smaller, a.y));
     }
@@ -226,6 +240,12 @@ __device__ __forceinline__ numr_complex128 complex128_mul(numr_complex128 a, num
 __device__ __forceinline__ numr_complex128 complex128_div(numr_complex128 a, numr_complex128 b) {
     if (b.x == 0.0 && b.y == 0.0) {
         return make_double2(NUMR_NAN, NUMR_NAN);
+    }
+    if (fmax(fabs(b.x), fabs(b.y)) > 4.4942328371557898e307) {
+        a.x *= 0.5;
+        a.y *= 0.5;
+        b.x *= 0.5;
+        b.y *= 0.5;
     }
     if (fabs(b.x) >= fabs(b.y)) {
         double r = b.y / b.x;
@@ -285,12 +305,20 @@ __device__ __forceinline__ numr_complex128 complex128_sqrt(numr_complex128 a) {
     if (isinf(a.y)) {
         return make_double2(NUMR_INF, a.y);
     }
+    double sx = a.x, sy = a.y, unscale = 1.0;
+    if (fmax(fabs(a.x), fabs(a.y)) > 4.4942328371557898e307) {
+        sx *= 0.25;
+        sy *= 0.25;
+        unscale = 2.0;
+    }
     // The smaller part comes from the larger one, as |z| - |re| cancels.
-    double larger = sqrt((hypot(a.x, a.y) + fabs(a.x)) / 2.0);
+    double larger = sqrt((hypot(sx, sy) + fabs(sx)) / 2.0);
     if (larger == 0.0) {
         return make_double2(0.0, 0.0);
     }
-    double smaller = fabs(a.y) / (2.0 * larger);
+    double smaller = fabs(sy) / (2.0 * larger);
+    larger *= unscale;
+    smaller *= unscale;
     if (a.x >= 0.0) {
         return make_double2(larger, copysign(smaller, a.y));
     }

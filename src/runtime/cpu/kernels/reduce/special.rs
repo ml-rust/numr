@@ -397,10 +397,8 @@ pub unsafe fn variance_kernel<T: Element>(
                     let (outer, inner) = (out_idx / inner_size, out_idx % inner_size);
                     let at = |r: usize| *a.add((outer * reduce_size + r) * inner_size + inner);
                     let sum = (0..reduce_size).fold(Complex64::new(0.0, 0.0), |s, r| s + at(r));
-                    let mean = Complex64::new(
-                        sum.re / reduce_size as f32,
-                        sum.im / reduce_size as f32,
-                    );
+                    let mean =
+                        Complex64::new(sum.re / reduce_size as f32, sum.im / reduce_size as f32);
                     let squares: f64 = (0..reduce_size)
                         .map(|r| {
                             let d = at(r) - mean;
@@ -417,10 +415,8 @@ pub unsafe fn variance_kernel<T: Element>(
                     let (outer, inner) = (out_idx / inner_size, out_idx % inner_size);
                     let at = |r: usize| *a.add((outer * reduce_size + r) * inner_size + inner);
                     let sum = (0..reduce_size).fold(Complex128::new(0.0, 0.0), |s, r| s + at(r));
-                    let mean = Complex128::new(
-                        sum.re / reduce_size as f64,
-                        sum.im / reduce_size as f64,
-                    );
+                    let mean =
+                        Complex128::new(sum.re / reduce_size as f64, sum.im / reduce_size as f64);
                     let squares: f64 = (0..reduce_size)
                         .map(|r| {
                             let d = at(r) - mean;

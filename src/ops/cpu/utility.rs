@@ -60,20 +60,44 @@ impl UtilityOps<CpuRuntime> for CpuClient {
         let out_ptr = out.ptr();
         let numel = out.numel();
 
-        dispatch_dtype!(dtype, T => {
-            unsafe {
-                kernels::fill_kernel::<T>(
-                    out_ptr as *mut T,
-                    T::from_f64(value),
+        match dtype {
+            DType::Complex64 => unsafe {
+                kernels::fill_kernel::<crate::dtype::Complex64>(
+                    out_ptr as *mut crate::dtype::Complex64,
+                    crate::dtype::Complex64::new(value as f32, 0.0),
                     numel,
                 );
+            },
+            DType::Complex128 => unsafe {
+                kernels::fill_kernel::<crate::dtype::Complex128>(
+                    out_ptr as *mut crate::dtype::Complex128,
+                    crate::dtype::Complex128::new(value, 0.0),
+                    numel,
+                );
+            },
+            _ => {
+                dispatch_dtype!(dtype, T => {
+                    unsafe {
+                        kernels::fill_kernel::<T>(
+                            out_ptr as *mut T,
+                            T::from_f64(value),
+                            numel,
+                        );
+                    }
+                }, "fill");
             }
-        }, "fill");
+        }
 
         Ok(out)
     }
 
     fn arange(&self, start: f64, stop: f64, step: f64, dtype: DType) -> Result<Tensor<CpuRuntime>> {
+        if dtype.is_complex() {
+            return Err(Error::UnsupportedDType {
+                dtype,
+                op: "arange",
+            });
+        }
         // Use shared validation
         let numel = validate_arange(start, stop, step)?;
 
@@ -101,7 +125,13 @@ impl UtilityOps<CpuRuntime> for CpuClient {
         steps: usize,
         dtype: DType,
     ) -> Result<Tensor<CpuRuntime>> {
-        // linspace supports all numeric dtypes - computation is done in f64,
+        if dtype.is_complex() {
+            return Err(Error::UnsupportedDType {
+                dtype,
+                op: "linspace",
+            });
+        }
+        // linspace supports all real numeric dtypes - computation is done in f64,
         // then converted to the output dtype. This matches NumPy behavior.
 
         // Handle edge cases

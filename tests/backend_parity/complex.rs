@@ -603,8 +603,12 @@ fn test_complex_recip_zero_and_extreme_magnitude_parity() {
         C: numr::ops::UnaryOps<R> + numr::runtime::RuntimeClient<R>,
     {
         let input = Tensor::<R>::from_slice(
-            &[Complex64::new(0.0, 0.0), Complex64::new(3e20, 4e20)],
-            &[2],
+            &[
+                Complex64::new(0.0, 0.0),
+                Complex64::new(3e20, 4e20),
+                Complex64::new(2e38, 2e38),
+            ],
+            &[3],
             device,
         )
         .unwrap();
@@ -616,6 +620,18 @@ fn test_complex_recip_zero_and_extreme_magnitude_parity() {
         assert!(
             (recip[1].re - 1.2e-21).abs() < 1e-25 && (recip[1].im + 1.6e-21).abs() < 1e-25,
             "{label} recip(3e20+4e20i): {recip:?}"
+        );
+        assert!(
+            recip[2].re.is_finite()
+                && recip[2].im.is_finite()
+                && (recip[2].re - 2.5e-39).abs() / 2.5e-39 < 1e-3
+                && (recip[2].im + 2.5e-39).abs() / 2.5e-39 < 1e-3,
+            "{label} recip(2e38+2e38i): {recip:?}"
+        );
+        let sqrt_big = client.sqrt(&input).unwrap().to_vec::<Complex64>();
+        assert!(
+            sqrt_big[2].re.is_finite() && sqrt_big[2].im.is_finite() && sqrt_big[2].re > 1e18,
+            "{label} sqrt(2e38+2e38i): {sqrt_big:?}"
         );
         let log = client.log(&input).unwrap().to_vec::<Complex64>();
         assert!(

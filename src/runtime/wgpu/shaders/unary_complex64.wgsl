@@ -14,17 +14,25 @@ fn complex_sqrt(z: vec2<f32>) -> vec2<f32> {
     if ((bitcast<u32>(z.y) & 0x7fffffffu) == 0x7f800000u) {
         return vec2<f32>(bitcast<f32>(0x7f800000u), z.y);
     }
-    let larger = sqrt((complex_hypot(z) + abs(z.x)) / 2.0);
+    var sz = z;
+    var unscale = 1.0;
+    if (max(abs(z.x), abs(z.y)) > 8.507059173e37) {
+        sz = z * 0.25;
+        unscale = 2.0;
+    }
+    let larger = sqrt((complex_hypot(sz) + abs(sz.x)) / 2.0);
     if (larger == 0.0) {
         return vec2<f32>(0.0, 0.0);
     }
-    let smaller = abs(z.y) / (2.0 * larger);
+    let smaller = abs(sz.y) / (2.0 * larger);
+    let ul = larger * unscale;
+    let us = smaller * unscale;
     // The sign bit, so that a negative zero counts as negative.
     let sign = select(1.0, -1.0, (bitcast<u32>(z.y) >> 31u) == 1u);
     if (z.x >= 0.0) {
-        return vec2<f32>(larger, sign * smaller);
+        return vec2<f32>(ul, sign * us);
     }
-    return vec2<f32>(smaller, sign * larger);
+    return vec2<f32>(us, sign * ul);
 }
 
 @compute @workgroup_size(256)

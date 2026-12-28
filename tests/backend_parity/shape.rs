@@ -690,6 +690,12 @@ fn test_diagonal_view_parity() {
         ]
     );
 
+    // Empty flipped layout: diag_len == 0 must succeed instead of failing on negative offset.
+    let empty_flipped =
+        numr::tensor::Layout::new([0usize, 5].as_slice(), [5isize, -1].as_slice(), 0);
+    let empty_diag = empty_flipped.diagonal(2, 0, 1).unwrap();
+    assert_eq!(empty_diag.shape(), &[0]);
+
     // Error cases
     let v1 = numr::tensor::Tensor::<numr::runtime::cpu::CpuRuntime>::from_slice(
         &[1.0f32, 2.0],

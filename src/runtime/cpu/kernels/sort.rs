@@ -373,8 +373,21 @@ pub unsafe fn unique_with_counts_kernel<T: Element + PartialEq>(
 /// - `a` must point to `numel` elements
 #[inline]
 pub unsafe fn count_nonzero_kernel<T: Element>(a: *const T, numel: usize) -> usize {
-    let a_slice = std::slice::from_raw_parts(a, numel);
-    a_slice.iter().filter(|&&x| x.to_f64() != 0.0).count()
+    use crate::dtype::{Complex64, Complex128, DType};
+    match T::DTYPE {
+        DType::Complex64 => std::slice::from_raw_parts(a as *const Complex64, numel)
+            .iter()
+            .filter(|z| z.re != 0.0 || z.im != 0.0)
+            .count(),
+        DType::Complex128 => std::slice::from_raw_parts(a as *const Complex128, numel)
+            .iter()
+            .filter(|z| z.re != 0.0 || z.im != 0.0)
+            .count(),
+        _ => std::slice::from_raw_parts(a, numel)
+            .iter()
+            .filter(|&&x| x.to_f64() != 0.0)
+            .count(),
+    }
 }
 
 /// Extract indices of nonzero elements.
@@ -389,13 +402,39 @@ pub unsafe fn count_nonzero_kernel<T: Element>(a: *const T, numel: usize) -> usi
 /// - `out` must have enough space for all nonzero indices
 #[inline]
 pub unsafe fn nonzero_flat_kernel<T: Element>(a: *const T, out: *mut i64, numel: usize) {
-    let a_slice = std::slice::from_raw_parts(a, numel);
+    use crate::dtype::{Complex64, Complex128, DType};
     let mut out_idx = 0;
 
-    for (i, &val) in a_slice.iter().enumerate() {
-        if val.to_f64() != 0.0 {
-            *out.add(out_idx) = i as i64;
-            out_idx += 1;
+    match T::DTYPE {
+        DType::Complex64 => {
+            for (i, z) in std::slice::from_raw_parts(a as *const Complex64, numel)
+                .iter()
+                .enumerate()
+            {
+                if z.re != 0.0 || z.im != 0.0 {
+                    *out.add(out_idx) = i as i64;
+                    out_idx += 1;
+                }
+            }
+        }
+        DType::Complex128 => {
+            for (i, z) in std::slice::from_raw_parts(a as *const Complex128, numel)
+                .iter()
+                .enumerate()
+            {
+                if z.re != 0.0 || z.im != 0.0 {
+                    *out.add(out_idx) = i as i64;
+                    out_idx += 1;
+                }
+            }
+        }
+        _ => {
+            for (i, &val) in std::slice::from_raw_parts(a, numel).iter().enumerate() {
+                if val.to_f64() != 0.0 {
+                    *out.add(out_idx) = i as i64;
+                    out_idx += 1;
+                }
+            }
         }
     }
 }

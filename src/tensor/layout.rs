@@ -390,10 +390,10 @@ impl Layout {
 
         let (diag_len, new_offset) = if offset >= 0 {
             let off = offset as usize;
-            if off >= n2 {
+            let len = if off >= n2 { 0 } else { n1.min(n2 - off) };
+            if len == 0 {
                 (0, self.offset)
             } else {
-                let len = n1.min(n2 - off);
                 let delta = offset.checked_mul(s2)?;
                 let off_i = (self.offset as isize).checked_add(delta)?;
                 if off_i < 0 {
@@ -403,10 +403,10 @@ impl Layout {
             }
         } else {
             let off = offset.unsigned_abs();
-            if off >= n1 {
+            let len = if off >= n1 { 0 } else { (n1 - off).min(n2) };
+            if len == 0 {
                 (0, self.offset)
             } else {
-                let len = (n1 - off).min(n2);
                 let neg_off = offset.checked_neg()?;
                 let delta = neg_off.checked_mul(s1)?;
                 let off_i = (self.offset as isize).checked_add(delta)?;
