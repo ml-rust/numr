@@ -22,7 +22,12 @@ pub fn reduce_impl(
     op_name: &'static str,
 ) -> Result<Tensor<CpuRuntime>> {
     let dtype = a.dtype();
-    if dtype.is_complex() && matches!(op, ReduceOp::Max | ReduceOp::Min) {
+    if dtype.is_complex()
+        && matches!(
+            op,
+            ReduceOp::Max | ReduceOp::Min | ReduceOp::Any | ReduceOp::All
+        )
+    {
         return Err(Error::UnsupportedDType { dtype, op: op_name });
     }
     let shape = a.shape();

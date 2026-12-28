@@ -480,7 +480,7 @@ fn complex_predicates_utility_empty_reduce_and_nonzero() {
         ));
     }
 
-    // Empty complex max/min refuse with UnsupportedDType instead of calling from_f64.
+    // Empty complex max/min and any/all refuse with UnsupportedDType instead of calling from_f64/to_f64.
     let empty64 = Tensor::<CpuRuntime>::empty(&[2, 0], DType::Complex64, &device).unwrap();
     assert!(matches!(
         client.max(&empty64, &[1], false),
@@ -490,6 +490,16 @@ fn complex_predicates_utility_empty_reduce_and_nonzero() {
         client.min(&empty64, &[1], false),
         Err(Error::UnsupportedDType { .. })
     ));
+    for c in [&c64, &c128] {
+        assert!(matches!(
+            client.any(c, &[0], false),
+            Err(Error::UnsupportedDType { .. })
+        ));
+        assert!(matches!(
+            client.all(c, &[0], false),
+            Err(Error::UnsupportedDType { .. })
+        ));
+    }
 
     // nonzero on Complex checks (re != 0 || im != 0).
     let nz64 = Tensor::<CpuRuntime>::from_slice(
