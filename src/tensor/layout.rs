@@ -371,6 +371,68 @@ impl Layout {
         Some(Self::new(new_shape, new_strides, new_offset as usize))
     }
 
+    /// Create a zero-copy diagonal view across two distinct dimensions.
+    ///
+    /// Matches PyTorch/NumPy semantics: removes `dim1` and `dim2` and appends
+    /// the diagonal dimension at the end with stride `strides[dim1] + strides[dim2]`.
+    /// Returns `None` if `dim1 == dim2`, either dimension is out of bounds, or
+    /// the offset calculation overflows or becomes negative.
+    pub fn diagonal(&self, offset: isize, dim1: usize, dim2: usize) -> Option<Self> {
+        let ndim = self.ndim();
+        if ndim < 2 || dim1 >= ndim || dim2 >= ndim || dim1 == dim2 {
+            return None;
+        }
+
+        let n1 = self.shape[dim1];
+        let n2 = self.shape[dim2];
+        let s1 = self.strides[dim1];
+        let s2 = self.strides[dim2];
+
+        let (diag_len, new_offset) = if offset >= 0 {
+            let off = offset as usize;
+            if off >= n2 {
+                (0, self.offset)
+            } else {
+                let len = n1.min(n2 - off);
+                let delta = offset.checked_mul(s2)?;
+                let off_i = (self.offset as isize).checked_add(delta)?;
+                if off_i < 0 {
+                    return None;
+                }
+                (len, off_i as usize)
+            }
+        } else {
+            let off = offset.unsigned_abs();
+            if off >= n1 {
+                (0, self.offset)
+            } else {
+                let len = (n1 - off).min(n2);
+                let neg_off = offset.checked_neg()?;
+                let delta = neg_off.checked_mul(s1)?;
+                let off_i = (self.offset as isize).checked_add(delta)?;
+                if off_i < 0 {
+                    return None;
+                }
+                (len, off_i as usize)
+            }
+        };
+
+        let diag_stride = s1.checked_add(s2)?;
+
+        let mut new_shape = Shape::with_capacity(ndim - 1);
+        let mut new_strides = Strides::with_capacity(ndim - 1);
+        for d in 0..ndim {
+            if d != dim1 && d != dim2 {
+                new_shape.push(self.shape[d]);
+                new_strides.push(self.strides[d]);
+            }
+        }
+        new_shape.push(diag_len);
+        new_strides.push(diag_stride);
+
+        Some(Self::new(new_shape, new_strides, new_offset))
+    }
+
     /// Create a flipped layout along a dimension (zero-copy via negative stride)
     ///
     /// Reverses the order of elements along the specified dimension by:

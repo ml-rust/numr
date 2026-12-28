@@ -120,10 +120,8 @@ fn lu_factors_multiply_back_to_the_matrix() {
         let n = 1 + case % 30;
         let density = [0.0, 0.05, 0.2, 0.9][case % 4];
         let (dense, a) = random(&mut rng, n, n, density);
-        let options = LuOptions {
-            pivot_tolerance: [1.0, 0.1][case % 2],
-            ..LuOptions::default()
-        };
+        let mut options = LuOptions::default();
+        options.pivot_tolerance = [1.0, 0.1][case % 2];
         let Ok((factors, metrics)) =
             sparse_lu_cpu_with_metrics(&a, &LuSymbolic::identity(n), &options)
         else {
@@ -337,10 +335,8 @@ fn incomplete_factorizations_with_room_for_everything_are_exact() {
             CsrData::<CpuRuntime>::new(ptrs, columns, a.values().clone(), [n, n]).unwrap()
         };
         let a = as_rows(&dense);
-        let options = IlukOptions {
-            fill_level: IluFillLevel::Three,
-            ..IlukOptions::default()
-        };
+        let mut options = IlukOptions::default();
+        options.fill_level = IluFillLevel::Three;
         let full = client.iluk(&a, options).unwrap();
         let product = times(&with_ones(expand(&full.l)), &expand(&full.u));
         let gap = largest_gap(&product, &dense);

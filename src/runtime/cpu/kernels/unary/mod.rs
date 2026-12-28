@@ -20,7 +20,7 @@ pub use clamp::clamp_kernel;
 pub use fused_activations::{
     gelu_mul_kernel, relu_mul_kernel, sigmoid_mul_kernel, silu_mul_kernel,
 };
-pub use predicates::{isinf_kernel, isnan_kernel};
+pub use predicates::{isfinite_kernel, isinf_kernel, isnan_kernel};
 pub use relu::relu_kernel;
 #[allow(unused_imports)]
 pub use scalar::{relu_scalar_f32, relu_scalar_f64, unary_scalar_f32, unary_scalar_f64};

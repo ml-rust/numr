@@ -387,16 +387,50 @@ pub unsafe fn variance_kernel<T: Element>(
     let divisor = (total_size.saturating_sub(correction)).max(1) as f64;
 
     if T::DTYPE.is_complex() {
+        use crate::dtype::{Complex64, Complex128, DType};
         // The mean squared distance to the complex mean, a real number.
-        for out_idx in 0..outer_size * inner_size {
-            let (outer, inner) = (out_idx / inner_size, out_idx % inner_size);
-            let at = |r: usize| *a.add((outer * reduce_size + r) * inner_size + inner);
-            let sum = (0..reduce_size).fold(T::zero(), |sum, r| sum + at(r));
-            let mean = sum / T::from_f64(reduce_size as f64);
-            let squares: f64 = (0..reduce_size)
-                .map(|r| (at(r) - mean).to_f64().powi(2))
-                .sum();
-            *out.add(out_idx) = T::from_f64(squares / divisor);
+        match T::DTYPE {
+            DType::Complex64 => {
+                let a = a as *const Complex64;
+                let out = out as *mut Complex64;
+                for out_idx in 0..outer_size * inner_size {
+                    let (outer, inner) = (out_idx / inner_size, out_idx % inner_size);
+                    let at = |r: usize| *a.add((outer * reduce_size + r) * inner_size + inner);
+                    let sum = (0..reduce_size).fold(Complex64::new(0.0, 0.0), |s, r| s + at(r));
+                    let mean = Complex64::new(
+                        sum.re / reduce_size as f32,
+                        sum.im / reduce_size as f32,
+                    );
+                    let squares: f64 = (0..reduce_size)
+                        .map(|r| {
+                            let d = at(r) - mean;
+                            (d.re as f64) * (d.re as f64) + (d.im as f64) * (d.im as f64)
+                        })
+                        .sum();
+                    *out.add(out_idx) = Complex64::new((squares / divisor) as f32, 0.0);
+                }
+            }
+            DType::Complex128 => {
+                let a = a as *const Complex128;
+                let out = out as *mut Complex128;
+                for out_idx in 0..outer_size * inner_size {
+                    let (outer, inner) = (out_idx / inner_size, out_idx % inner_size);
+                    let at = |r: usize| *a.add((outer * reduce_size + r) * inner_size + inner);
+                    let sum = (0..reduce_size).fold(Complex128::new(0.0, 0.0), |s, r| s + at(r));
+                    let mean = Complex128::new(
+                        sum.re / reduce_size as f64,
+                        sum.im / reduce_size as f64,
+                    );
+                    let squares: f64 = (0..reduce_size)
+                        .map(|r| {
+                            let d = at(r) - mean;
+                            d.re * d.re + d.im * d.im
+                        })
+                        .sum();
+                    *out.add(out_idx) = Complex128::new(squares / divisor, 0.0);
+                }
+            }
+            _ => unreachable!(),
         }
         return;
     }

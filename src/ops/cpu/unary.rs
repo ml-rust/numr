@@ -186,4 +186,26 @@ impl UnaryOps<CpuRuntime> for CpuClient {
 
         Ok(out)
     }
+
+    fn isfinite(&self, a: &Tensor<CpuRuntime>) -> Result<Tensor<CpuRuntime>> {
+        let dtype = a.dtype();
+        let a_contig = ensure_contiguous(a)?;
+        let out = Tensor::<CpuRuntime>::empty(a.shape(), DType::U8, &self.device)?;
+
+        let a_ptr = a_contig.ptr();
+        let out_ptr = out.ptr();
+        let numel = a.numel();
+
+        dispatch_dtype!(dtype, T => {
+            unsafe {
+                kernels::isfinite_kernel::<T>(
+                    a_ptr as *const T,
+                    out_ptr as *mut u8,
+                    numel,
+                );
+            }
+        }, "isfinite");
+
+        Ok(out)
+    }
 }

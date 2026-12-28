@@ -21,4 +21,4 @@ mod scalar;
 
 pub use dispatch::{clamp_f32, clamp_f64};
 #[cfg(feature = "f16")]
-pub(super) use half::{clamp_bf16, clamp_f16};
+pub(crate) use half::{clamp_bf16, clamp_f16};

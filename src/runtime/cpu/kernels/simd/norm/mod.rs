@@ -20,7 +20,7 @@ mod aarch64;
 #[cfg(feature = "f16")]
 mod half;
 #[cfg(feature = "f16")]
-pub(super) use half::{
+pub(crate) use half::{
     fused_add_layer_norm_bf16, fused_add_layer_norm_bwd_bf16, fused_add_layer_norm_bwd_f16,
     fused_add_layer_norm_f16, fused_add_rms_norm_bf16, fused_add_rms_norm_bwd_bf16,
     fused_add_rms_norm_bwd_f16, fused_add_rms_norm_f16, layer_norm_bf16, layer_norm_f16,

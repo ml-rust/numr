@@ -22,5 +22,5 @@ pub use conv1d::{conv1d_f32, conv1d_f64};
 pub use conv2d::{conv2d_f32, conv2d_f64};
 pub use depthwise_conv2d::{depthwise_conv2d_f32, depthwise_conv2d_f64};
 #[cfg(feature = "f16")]
-pub(super) use half::*;
+pub(crate) use half::*;
 pub use transpose1d::{conv_transpose1d_f32, conv_transpose1d_f64};

@@ -30,8 +30,18 @@ pub(super) unsafe fn reduce_kernel_scalar<T: Element>(
                     sum = sum + *a.add(o * reduce_size + r);
                 }
                 *out.add(o) = if T::DTYPE.is_complex() {
-                    // `to_f64` is the magnitude of a complex number.
-                    sum * T::from_f64(scale)
+                    use crate::dtype::{Complex64, Complex128, DType};
+                    match T::DTYPE {
+                        DType::Complex64 => {
+                            let s = Complex64::new(scale as f32, 0.0);
+                            sum * *(&s as *const Complex64 as *const T)
+                        }
+                        DType::Complex128 => {
+                            let s = Complex128::new(scale, 0.0);
+                            sum * *(&s as *const Complex128 as *const T)
+                        }
+                        _ => unreachable!(),
+                    }
                 } else {
                     T::from_f64(sum.to_f64() * scale)
                 };

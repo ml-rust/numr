@@ -303,6 +303,7 @@ pub fn launch_unary_op(
                 "gelu" => "gelu_f32",
                 "isnan" => "isnan_f32",
                 "isinf" => "isinf_f32",
+                "isfinite" => "isfinite_f32",
                 _ => return Err(Error::Internal(format!("Unknown unary op: {}", op))),
             };
             ("unary_f32", UNARY_SHADER, ep.to_string())

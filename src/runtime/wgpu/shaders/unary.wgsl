@@ -455,3 +455,18 @@ fn isinf_f32(
         unary_out[idx] = select(0.0, 1.0, is_inf);
     }
 }
+
+@compute @workgroup_size(256)
+fn isfinite_f32(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) nwg: vec3<u32>,
+) {
+    let idx = gid.x + gid.y * nwg.x * 256u;
+    if (idx < unary_params.numel) {
+        let x = unary_a[idx];
+        let bits = bitcast<u32>(f32(x));
+        let exp = bits & 0x7f800000u;
+        let is_finite = exp != 0x7f800000u;
+        unary_out[idx] = select(0.0, 1.0, is_finite);
+    }
+}

@@ -297,10 +297,27 @@ pub unsafe fn fused_mul_add_scalar_kernel<T: Element>(
     }
 
     if T::DTYPE.is_complex() {
-        // `to_f64` is the magnitude of a complex number.
-        let (scale, bias) = (T::from_f64(scale), T::from_f64(bias));
-        for i in 0..len {
-            out_slice[i] = a_slice[i] * scale + bias;
+        use crate::dtype::{Complex64, Complex128, DType};
+        match T::DTYPE {
+            DType::Complex64 => {
+                let s = Complex64::new(scale as f32, 0.0);
+                let b = Complex64::new(bias as f32, 0.0);
+                let scale_t = unsafe { *(&s as *const Complex64 as *const T) };
+                let bias_t = unsafe { *(&b as *const Complex64 as *const T) };
+                for i in 0..len {
+                    out_slice[i] = a_slice[i] * scale_t + bias_t;
+                }
+            }
+            DType::Complex128 => {
+                let s = Complex128::new(scale, 0.0);
+                let b = Complex128::new(bias, 0.0);
+                let scale_t = unsafe { *(&s as *const Complex128 as *const T) };
+                let bias_t = unsafe { *(&b as *const Complex128 as *const T) };
+                for i in 0..len {
+                    out_slice[i] = a_slice[i] * scale_t + bias_t;
+                }
+            }
+            _ => unreachable!(),
         }
         return;
     }

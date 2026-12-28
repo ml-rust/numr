@@ -1712,6 +1712,54 @@ __global__ void isinf_fp8_e5m2(const numr_fp8_e5m2* a, unsigned char* out, unsig
 }
 
 // ============================================================================
+// IsFinite Operations - Returns 1 if finite (not NaN/Inf), 0 otherwise (u8)
+// ============================================================================
+
+__global__ void isfinite_f32(const float* a, unsigned char* out, unsigned int n) {
+    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n) {
+        out[idx] = isfinite(a[idx]) ? 1 : 0;
+    }
+}
+
+__global__ void isfinite_f64(const double* a, unsigned char* out, unsigned int n) {
+    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n) {
+        out[idx] = isfinite(a[idx]) ? 1 : 0;
+    }
+}
+
+__global__ void isfinite_f16(const __half* a, unsigned char* out, unsigned int n) {
+    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n) {
+        out[idx] = (!__hisnan(a[idx]) && !__hisinf(a[idx])) ? 1 : 0;
+    }
+}
+
+__global__ void isfinite_bf16(const __nv_bfloat16* a, unsigned char* out, unsigned int n) {
+    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n) {
+        out[idx] = isfinite(__bfloat162float(a[idx])) ? 1 : 0;
+    }
+}
+
+__global__ void isfinite_fp8_e4m3(const numr_fp8_e4m3* a, unsigned char* out, unsigned int n) {
+    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n) {
+        float val = fp8_e4m3_to_f32(a[idx].data);
+        out[idx] = isfinite(val) ? 1 : 0;
+    }
+}
+
+__global__ void isfinite_fp8_e5m2(const numr_fp8_e5m2* a, unsigned char* out, unsigned int n) {
+    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n) {
+        float val = fp8_e5m2_to_f32(a[idx].data);
+        out[idx] = isfinite(val) ? 1 : 0;
+    }
+}
+
+// ============================================================================
 // Logical NOT - Boolean negation (input and output are u8)
 // ============================================================================
 

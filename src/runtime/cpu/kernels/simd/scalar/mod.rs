@@ -24,4 +24,4 @@ mod scalar;
 
 pub use dispatch::{rsub_scalar_f32, rsub_scalar_f64, scalar_f32, scalar_f64};
 #[cfg(feature = "f16")]
-pub(super) use half::{rsub_scalar_bf16, rsub_scalar_f16, scalar_bf16, scalar_f16};
+pub(crate) use half::{rsub_scalar_bf16, rsub_scalar_f16, scalar_bf16, scalar_f16};

@@ -21,4 +21,4 @@ mod scalar;
 
 pub use dispatch::{softmax_bwd_f32, softmax_bwd_f64};
 #[cfg(feature = "f16")]
-pub(super) use half::{softmax_bwd_bf16, softmax_bwd_f16};
+pub(crate) use half::{softmax_bwd_bf16, softmax_bwd_f16};

@@ -482,6 +482,57 @@ impl<R: Runtime> Tensor<R> {
         })
     }
 
+    /// Extract a diagonal as a zero-copy strided view.
+    ///
+    /// Matches PyTorch/NumPy `diagonal`: removes `dim1` and `dim2` and appends
+    /// the diagonal dimension at the end of the output shape. Supports 2D and
+    /// batched N-D tensors, positive and negative offsets, and non-contiguous
+    /// inputs. No data is copied.
+    ///
+    /// # Arguments
+    /// * `offset` - Diagonal offset (`0` = main diagonal, `> 0` = above, `< 0` = below)
+    /// * `dim1` - First dimension of the 2D plane (supports negative indexing)
+    /// * `dim2` - Second dimension of the 2D plane (supports negative indexing)
+    pub fn diagonal(&self, offset: isize, dim1: isize, dim2: isize) -> Result<Self> {
+        let ndim = self.ndim();
+        if ndim < 2 {
+            return Err(Error::InvalidArgument {
+                arg: "diagonal",
+                reason: format!("expected tensor with at least 2 dimensions, got {ndim}"),
+            });
+        }
+        let d1 = self
+            .layout
+            .normalize_dim(dim1)
+            .ok_or(Error::InvalidDimension { dim: dim1, ndim })?;
+        let d2 = self
+            .layout
+            .normalize_dim(dim2)
+            .ok_or(Error::InvalidDimension { dim: dim2, ndim })?;
+        if d1 == d2 {
+            return Err(Error::InvalidArgument {
+                arg: "diagonal",
+                reason: format!("dim1 ({dim1}) and dim2 ({dim2}) must be distinct"),
+            });
+        }
+        let new_layout =
+            self.layout
+                .diagonal(offset, d1, d2)
+                .ok_or_else(|| Error::InvalidArgument {
+                    arg: "diagonal",
+                    reason: format!(
+                        "invalid offset {offset} for diagonal of shape {:?}",
+                        self.shape()
+                    ),
+                })?;
+
+        Ok(Self {
+            id: TensorId::new(),
+            storage: self.storage.clone(),
+            layout: new_layout,
+        })
+    }
+
     /// Broadcast to a target shape (zero-copy)
     pub fn broadcast_to(&self, shape: &[usize]) -> Result<Self> {
         let new_layout = self.broadcast_layout(shape)?;

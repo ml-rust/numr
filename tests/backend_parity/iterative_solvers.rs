@@ -130,16 +130,10 @@ fn test_cg_with_preconditioner() {
         .cg(&a, &b, None, CgOptions::default())
         .expect("CG should succeed");
 
+    let mut opts = CgOptions::default();
+    opts.preconditioner = PreconditionerType::Ilu0;
     let result_ilu = client
-        .cg(
-            &a,
-            &b,
-            None,
-            CgOptions {
-                preconditioner: PreconditionerType::Ilu0,
-                ..Default::default()
-            },
-        )
+        .cg(&a, &b, None, opts)
         .expect("CG+ILU should succeed");
 
     assert!(result_plain.converged);

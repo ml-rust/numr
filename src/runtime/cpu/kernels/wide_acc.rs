@@ -231,10 +231,20 @@ pub fn int_mean_from_sum<T: Element>(sum: i128, count: usize) -> T {
 /// `to_f64` is its magnitude.
 #[inline]
 pub(crate) fn mean_from_total<T: Element>(total: T, count: usize) -> T {
-    if T::DTYPE.is_complex() {
-        total / T::from_f64(count as f64)
-    } else {
-        T::from_f64(total.to_f64() / count as f64)
+    use crate::dtype::{Complex64, Complex128, DType};
+    let denom = count as f64;
+    match T::DTYPE {
+        DType::Complex64 => {
+            let c = Complex64::new(denom as f32, 0.0);
+            let d = unsafe { *(&c as *const Complex64 as *const T) };
+            total / d
+        }
+        DType::Complex128 => {
+            let c = Complex128::new(denom, 0.0);
+            let d = unsafe { *(&c as *const Complex128 as *const T) };
+            total / d
+        }
+        _ => T::from_f64(total.to_f64() / denom),
     }
 }
 

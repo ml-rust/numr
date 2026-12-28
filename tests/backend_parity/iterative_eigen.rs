@@ -85,16 +85,11 @@ fn test_lanczos_laplacian_largest() {
     let n = 5;
     let a = create_1d_laplacian(n, device);
 
+    let mut opts = SparseEigOptions::default();
+    opts.which = WhichEigenvalues::LargestMagnitude;
+    opts.tol = 1e-8;
     let result = client
-        .sparse_eig_symmetric(
-            &a,
-            2,
-            SparseEigOptions {
-                which: WhichEigenvalues::LargestMagnitude,
-                tol: 1e-8,
-                ..Default::default()
-            },
-        )
+        .sparse_eig_symmetric(&a, 2, opts)
         .expect("Lanczos should succeed");
 
     assert!(
@@ -123,15 +118,10 @@ fn test_lanczos_identity_eigenvalues() {
     let values = Tensor::<CpuRuntime>::from_slice(&[1.0f64; 4], &[n], device).unwrap();
     let a = CsrData::new(row_ptrs, col_indices, values, [n, n]).unwrap();
 
+    let mut opts = SparseEigOptions::default();
+    opts.tol = 1e-8;
     let result = client
-        .sparse_eig_symmetric(
-            &a,
-            2,
-            SparseEigOptions {
-                tol: 1e-8,
-                ..Default::default()
-            },
-        )
+        .sparse_eig_symmetric(&a, 2, opts)
         .expect("Lanczos on identity should succeed");
 
     let eig_data: Vec<f64> = result.eigenvalues.to_vec();
@@ -156,17 +146,12 @@ fn test_arnoldi_nonsymmetric() {
     let n = 6;
     let a = create_nonsymmetric(n, device);
 
+    let mut opts = SparseEigOptions::default();
+    opts.which = WhichEigenvalues::LargestMagnitude;
+    opts.tol = 1e-6;
+    opts.max_iter = 100;
     let result = client
-        .sparse_eig(
-            &a,
-            2,
-            SparseEigOptions {
-                which: WhichEigenvalues::LargestMagnitude,
-                tol: 1e-6,
-                max_iter: 100,
-                ..Default::default()
-            },
-        )
+        .sparse_eig(&a, 2, opts)
         .expect("Arnoldi should succeed");
 
     assert!(result.nconv >= 1, "Should find at least 1 eigenvalue");
@@ -189,29 +174,19 @@ fn test_arnoldi_symmetric_matches_lanczos() {
     let n = 5;
     let a = create_1d_laplacian(n, device);
 
+    let mut lanczos_opts = SparseEigOptions::default();
+    lanczos_opts.which = WhichEigenvalues::LargestMagnitude;
+    lanczos_opts.tol = 1e-8;
     let lanczos_result = client
-        .sparse_eig_symmetric(
-            &a,
-            2,
-            SparseEigOptions {
-                which: WhichEigenvalues::LargestMagnitude,
-                tol: 1e-8,
-                ..Default::default()
-            },
-        )
+        .sparse_eig_symmetric(&a, 2, lanczos_opts)
         .expect("Lanczos should succeed");
 
+    let mut arnoldi_opts = SparseEigOptions::default();
+    arnoldi_opts.which = WhichEigenvalues::LargestMagnitude;
+    arnoldi_opts.tol = 1e-6;
+    arnoldi_opts.max_iter = 100;
     let arnoldi_result = client
-        .sparse_eig(
-            &a,
-            2,
-            SparseEigOptions {
-                which: WhichEigenvalues::LargestMagnitude,
-                tol: 1e-6,
-                max_iter: 100,
-                ..Default::default()
-            },
-        )
+        .sparse_eig(&a, 2, arnoldi_opts)
         .expect("Arnoldi should succeed");
 
     let lanczos_eigs: Vec<f64> = lanczos_result.eigenvalues.to_vec();
@@ -245,18 +220,12 @@ fn test_svds_laplacian() {
     let n = 8;
     let a = create_1d_laplacian(n, device);
 
-    let result = client
-        .svds(
-            &a,
-            2,
-            SvdsOptions {
-                ncv: Some(10),
-                max_iter: 100,
-                tol: 1e-6,
-                which: WhichSingularValues::Largest,
-            },
-        )
-        .expect("SVDs should succeed");
+    let mut opts = SvdsOptions::default();
+    opts.ncv = Some(10);
+    opts.max_iter = 100;
+    opts.tol = 1e-6;
+    opts.which = WhichSingularValues::Largest;
+    let result = client.svds(&a, 2, opts).expect("SVDs should succeed");
 
     assert!(result.nconv >= 1, "Should find at least 1 singular value");
 
@@ -281,17 +250,13 @@ fn test_svds_identity() {
     let values = Tensor::<CpuRuntime>::from_slice(&[2.0f64; 5], &[n], device).unwrap();
     let a = CsrData::new(row_ptrs, col_indices, values, [n, n]).unwrap();
 
+    let mut opts = SvdsOptions::default();
+    opts.ncv = Some(8);
+    opts.max_iter = 100;
+    opts.tol = 1e-8;
+    opts.which = WhichSingularValues::Largest;
     let result = client
-        .svds(
-            &a,
-            2,
-            SvdsOptions {
-                ncv: Some(8),
-                max_iter: 100,
-                tol: 1e-8,
-                which: WhichSingularValues::Largest,
-            },
-        )
+        .svds(&a, 2, opts)
         .expect("SVDs on scaled identity should succeed");
 
     let sigma: Vec<f64> = result.singular_values.to_vec();

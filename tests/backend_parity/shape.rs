@@ -574,3 +574,159 @@ fn test_repeat_interleave_parity_flattened() {
         test_repeat_interleave_on_backends(&data, &[2, 2], 2, None, dtype);
     }
 }
+
+#[test]
+fn test_diagonal_view_parity() {
+    let (_cpu_client, cpu_device) = create_cpu_client();
+
+    // 2D square: main, +1, -1, out-of-range offset
+    let sq: Vec<f32> = (0..9).map(|i| i as f32).collect();
+    let cpu_sq = numr::tensor::Tensor::<numr::runtime::cpu::CpuRuntime>::from_slice(
+        &sq,
+        &[3, 3],
+        &cpu_device,
+    )
+    .unwrap();
+    let d0 = cpu_sq.diagonal(0, 0, 1).unwrap();
+    assert_eq!(d0.shape(), &[3]);
+    assert_eq!(d0.ptr(), cpu_sq.ptr()); // zero-copy
+    assert_eq!(
+        d0.contiguous().unwrap().to_vec::<f32>(),
+        vec![0.0, 4.0, 8.0]
+    );
+    assert_eq!(
+        cpu_sq
+            .diagonal(1, 0, 1)
+            .unwrap()
+            .contiguous()
+            .unwrap()
+            .to_vec::<f32>(),
+        vec![1.0, 5.0]
+    );
+    assert_eq!(
+        cpu_sq
+            .diagonal(-1, 0, 1)
+            .unwrap()
+            .contiguous()
+            .unwrap()
+            .to_vec::<f32>(),
+        vec![3.0, 7.0]
+    );
+    assert_eq!(cpu_sq.diagonal(3, 0, 1).unwrap().shape(), &[0]);
+    assert_eq!(cpu_sq.diagonal(-3, 0, 1).unwrap().shape(), &[0]);
+
+    // 2D rectangular (2x4)
+    let rect: Vec<f32> = (0..8).map(|i| i as f32).collect();
+    let cpu_rect = numr::tensor::Tensor::<numr::runtime::cpu::CpuRuntime>::from_slice(
+        &rect,
+        &[2, 4],
+        &cpu_device,
+    )
+    .unwrap();
+    assert_eq!(
+        cpu_rect
+            .diagonal(0, 0, 1)
+            .unwrap()
+            .contiguous()
+            .unwrap()
+            .to_vec::<f32>(),
+        vec![0.0, 5.0]
+    );
+    assert_eq!(
+        cpu_rect
+            .diagonal(2, 0, 1)
+            .unwrap()
+            .contiguous()
+            .unwrap()
+            .to_vec::<f32>(),
+        vec![2.0, 7.0]
+    );
+    assert_eq!(
+        cpu_rect
+            .diagonal(-1, 0, 1)
+            .unwrap()
+            .contiguous()
+            .unwrap()
+            .to_vec::<f32>(),
+        vec![4.0]
+    );
+
+    // 3D batched & negative dims + non-contiguous transposed input
+    let b3: Vec<f32> = (0..24).map(|i| i as f32).collect();
+    let cpu_b3 = numr::tensor::Tensor::<numr::runtime::cpu::CpuRuntime>::from_slice(
+        &b3,
+        &[2, 3, 4],
+        &cpu_device,
+    )
+    .unwrap();
+    let d3 = cpu_b3.diagonal(0, -2, -1).unwrap();
+    assert_eq!(d3.shape(), &[2, 3]);
+    let d3_vec = d3.contiguous().unwrap().to_vec::<f32>();
+    assert_eq!(d3_vec, vec![0.0, 5.0, 10.0, 12.0, 17.0, 22.0]);
+
+    let cpu_b3_t = cpu_b3.transpose(1, 2).unwrap(); // [2, 4, 3]
+    assert!(!cpu_b3_t.is_contiguous());
+    let d3_t = cpu_b3_t.diagonal(1, 1, 2).unwrap();
+    assert_eq!(d3_t.shape(), &[2, 2]);
+    assert_eq!(
+        d3_t.contiguous().unwrap().to_vec::<f32>(),
+        vec![4.0, 9.0, 16.0, 21.0]
+    );
+
+    // 4D batched
+    let b4: Vec<f32> = (0..36).map(|i| i as f32).collect();
+    let cpu_b4 = numr::tensor::Tensor::<numr::runtime::cpu::CpuRuntime>::from_slice(
+        &b4,
+        &[2, 2, 3, 3],
+        &cpu_device,
+    )
+    .unwrap();
+    let d4 = cpu_b4.diagonal(0, 2, 3).unwrap();
+    assert_eq!(d4.shape(), &[2, 2, 3]);
+    assert_eq!(
+        d4.contiguous().unwrap().to_vec::<f32>(),
+        vec![
+            0.0, 4.0, 8.0, 9.0, 13.0, 17.0, 18.0, 22.0, 26.0, 27.0, 31.0, 35.0
+        ]
+    );
+
+    // Error cases
+    let v1 = numr::tensor::Tensor::<numr::runtime::cpu::CpuRuntime>::from_slice(
+        &[1.0f32, 2.0],
+        &[2],
+        &cpu_device,
+    )
+    .unwrap();
+    assert!(v1.diagonal(0, 0, 1).is_err());
+    assert!(cpu_sq.diagonal(0, 0, 0).is_err());
+    assert!(cpu_sq.diagonal(0, 0, 2).is_err());
+
+    // Cross-backend contiguous parity on CUDA & WebGPU
+    #[cfg(feature = "cuda")]
+    with_cuda_backend(|_cuda_client, cuda_device| {
+        let cuda_b3 = numr::tensor::Tensor::<numr::runtime::cuda::CudaRuntime>::from_slice(
+            &b3,
+            &[2, 3, 4],
+            &cuda_device,
+        )
+        .unwrap();
+        let cuda_d3 = cuda_b3.diagonal(0, -2, -1).unwrap();
+        assert_eq!(cuda_d3.shape(), &[2, 3]);
+        assert_eq!(cuda_d3.ptr(), cuda_b3.ptr());
+        assert_eq!(cuda_d3.contiguous().unwrap().to_vec::<f32>(), d3_vec);
+    });
+
+    #[cfg(feature = "wgpu")]
+    with_wgpu_backend(|_wgpu_client, wgpu_device| {
+        let wgpu_b3 = numr::tensor::Tensor::<numr::runtime::wgpu::WgpuRuntime>::from_slice(
+            &b3,
+            &[2, 3, 4],
+            &wgpu_device,
+        )
+        .unwrap();
+        let wgpu_d3 = wgpu_b3.diagonal(0, -2, -1).unwrap();
+        assert_eq!(wgpu_d3.shape(), &[2, 3]);
+        assert_eq!(wgpu_d3.ptr(), wgpu_b3.ptr());
+        assert_eq!(wgpu_d3.contiguous().unwrap().to_vec::<f32>(), d3_vec);
+    });
+}

@@ -56,18 +56,13 @@ fn test_jacobi_diag_dominant() {
     let b_data: Vec<f64> = (0..n).map(|i| (i as f64 + 1.0).sin()).collect();
     let b = Tensor::<CpuRuntime>::from_slice(&b_data, &[n], device).unwrap();
 
+    let mut opts = JacobiOptions::default();
+    opts.max_iter = 500;
+    opts.omega = 2.0 / 3.0;
+    opts.rtol = 1e-10;
+    opts.atol = 1e-14;
     let result = client
-        .jacobi(
-            &a,
-            &b,
-            None,
-            JacobiOptions {
-                max_iter: 500,
-                omega: 2.0 / 3.0,
-                rtol: 1e-10,
-                atol: 1e-14,
-            },
-        )
+        .jacobi(&a, &b, None, opts)
         .expect("Jacobi should succeed");
 
     assert!(result.converged, "Jacobi should converge on diag dominant");
@@ -98,19 +93,12 @@ fn test_sor_laplacian() {
     let b_data: Vec<f64> = (0..n).map(|i| (i as f64 + 1.0).sin()).collect();
     let b = Tensor::<CpuRuntime>::from_slice(&b_data, &[n], device).unwrap();
 
-    let result = client
-        .sor(
-            &a,
-            &b,
-            None,
-            SorOptions {
-                max_iter: 500,
-                omega: 1.5,
-                rtol: 1e-10,
-                atol: 1e-14,
-            },
-        )
-        .expect("SOR should succeed");
+    let mut opts = SorOptions::default();
+    opts.max_iter = 500;
+    opts.omega = 1.5;
+    opts.rtol = 1e-10;
+    opts.atol = 1e-14;
+    let result = client.sor(&a, &b, None, opts).expect("SOR should succeed");
 
     assert!(result.converged, "SOR should converge on Laplacian");
     assert!(
@@ -136,30 +124,18 @@ fn test_sor_vs_jacobi() {
     let b_data: Vec<f64> = (0..n).map(|i| (i as f64 + 1.0).sin()).collect();
     let b = Tensor::<CpuRuntime>::from_slice(&b_data, &[n], device).unwrap();
 
+    let mut jacobi_opts = JacobiOptions::default();
+    jacobi_opts.max_iter = 500;
+    jacobi_opts.omega = 2.0 / 3.0;
     let jacobi_result = client
-        .jacobi(
-            &a,
-            &b,
-            None,
-            JacobiOptions {
-                max_iter: 500,
-                omega: 2.0 / 3.0,
-                ..Default::default()
-            },
-        )
+        .jacobi(&a, &b, None, jacobi_opts)
         .expect("Jacobi should succeed");
 
+    let mut sor_opts = SorOptions::default();
+    sor_opts.max_iter = 500;
+    sor_opts.omega = 1.2;
     let sor_result = client
-        .sor(
-            &a,
-            &b,
-            None,
-            SorOptions {
-                max_iter: 500,
-                omega: 1.2,
-                ..Default::default()
-            },
-        )
+        .sor(&a, &b, None, sor_opts)
         .expect("SOR should succeed");
 
     assert!(jacobi_result.converged);
@@ -186,20 +162,15 @@ fn test_lgmres_nonsymmetric() {
     let b_data: Vec<f64> = (0..n).map(|i| (i as f64 + 1.0).sin()).collect();
     let b = Tensor::<CpuRuntime>::from_slice(&b_data, &[n], device).unwrap();
 
+    let mut opts = LgmresOptions::default();
+    opts.max_iter = 100;
+    opts.restart = 10;
+    opts.k_aug = 3;
+    opts.rtol = 1e-10;
+    opts.atol = 1e-14;
+    opts.preconditioner = PreconditionerType::None;
     let result = client
-        .lgmres(
-            &a,
-            &b,
-            None,
-            LgmresOptions {
-                max_iter: 100,
-                restart: 10,
-                k_aug: 3,
-                rtol: 1e-10,
-                atol: 1e-14,
-                preconditioner: PreconditionerType::None,
-            },
-        )
+        .lgmres(&a, &b, None, opts)
         .expect("LGMRES should succeed");
 
     assert!(result.converged, "LGMRES should converge");
@@ -247,19 +218,12 @@ fn test_qmr_nonsymmetric() {
     let b_data: Vec<f64> = (0..n).map(|i| (i as f64 + 1.0).sin()).collect();
     let b = Tensor::<CpuRuntime>::from_slice(&b_data, &[n], device).unwrap();
 
-    let result = client
-        .qmr(
-            &a,
-            &b,
-            None,
-            QmrOptions {
-                max_iter: 200,
-                rtol: 1e-10,
-                atol: 1e-14,
-                preconditioner: PreconditionerType::None,
-            },
-        )
-        .expect("QMR should succeed");
+    let mut opts = QmrOptions::default();
+    opts.max_iter = 200;
+    opts.rtol = 1e-10;
+    opts.atol = 1e-14;
+    opts.preconditioner = PreconditionerType::None;
+    let result = client.qmr(&a, &b, None, opts).expect("QMR should succeed");
 
     assert!(result.converged, "QMR should converge");
     assert!(

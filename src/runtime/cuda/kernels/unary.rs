@@ -193,6 +193,55 @@ pub unsafe fn launch_isinf_op(
     }
 }
 
+/// Launch an isfinite kernel.
+///
+/// Performs element-wise finiteness check: `output[i] = isfinite(input[i]) ? 1 : 0`
+/// Output is always U8 (boolean), regardless of input dtype.
+///
+/// # Supported Input Dtypes
+///
+/// - F32, F64, F16, BF16, FP8E4M3, FP8E5M2
+///
+/// # Safety
+///
+/// - All pointers must be valid device memory
+/// - Input tensor must have at least `numel` elements
+/// - Output tensor must have at least `numel` U8 elements
+pub unsafe fn launch_isfinite_op(
+    context: &Arc<CudaContext>,
+    stream: &GuardedStream,
+    device_index: usize,
+    input_dtype: DType,
+    a_ptr: u64,
+    out_ptr: u64,
+    numel: usize,
+) -> Result<()> {
+    unsafe {
+        let module = get_or_load_module(context, device_index, kernel_names::UNARY_MODULE)?;
+        let func_name = kernel_name("isfinite", input_dtype);
+        let func = get_kernel_function(&module, &func_name)?;
+
+        let grid = elementwise_launch_config(numel)?;
+        let block = (BLOCK_SIZE, 1, 1);
+        let n = numel as u32;
+
+        let cfg = launch_config(grid, block, 0);
+        let mut builder = stream.launch_builder(&func);
+        builder.arg(&a_ptr);
+        builder.arg(&out_ptr);
+        builder.arg(&n);
+
+        builder.launch(cfg).map_err(|e| {
+            Error::Internal(format!(
+                "CUDA isfinite kernel '{}' launch failed: {:?}",
+                func_name, e
+            ))
+        })?;
+
+        Ok(())
+    }
+}
+
 /// Launch a logical_not kernel.
 ///
 /// Performs element-wise logical NOT: `output[i] = !input[i]`

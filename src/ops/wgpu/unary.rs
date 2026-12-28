@@ -151,4 +151,10 @@ impl UnaryOps<WgpuRuntime> for WgpuClient {
         let out_f32 = native_unary_op(self, "isinf", a)?;
         native_cast_op(self, &out_f32, DType::U32)
     }
+
+    fn isfinite(&self, a: &Tensor<WgpuRuntime>) -> Result<Tensor<WgpuRuntime>> {
+        // WebGPU boolean tensors are represented as U32 (no native U8 support).
+        let out_f32 = native_unary_op(self, "isfinite", a)?;
+        native_cast_op(self, &out_f32, DType::U32)
+    }
 }

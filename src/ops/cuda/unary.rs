@@ -2,7 +2,7 @@
 use crate::dtype::DType;
 use crate::error::Result;
 use crate::ops::UnaryOps;
-use crate::runtime::cuda::kernels::{launch_isinf_op, launch_isnan_op};
+use crate::runtime::cuda::kernels::{launch_isfinite_op, launch_isinf_op, launch_isnan_op};
 use crate::runtime::cuda::ops::helpers::native_unary_op;
 use crate::runtime::cuda::{CudaClient, CudaRuntime};
 use crate::runtime::ensure_contiguous;
@@ -169,6 +169,27 @@ impl UnaryOps<CudaRuntime> for CudaClient {
 
         unsafe {
             launch_isinf_op(
+                &self.context,
+                &self.stream,
+                self.device.index,
+                dtype,
+                a_contig.ptr(),
+                out.ptr(),
+                out.numel(),
+            )?;
+        }
+
+        Ok(out)
+    }
+
+    fn isfinite(&self, a: &Tensor<CudaRuntime>) -> Result<Tensor<CudaRuntime>> {
+        let dtype = a.dtype();
+        let a_contig = ensure_contiguous(a)?;
+        // Output is always U8 (boolean)
+        let out = Tensor::<CudaRuntime>::empty(a.shape(), DType::U8, &self.device)?;
+
+        unsafe {
+            launch_isfinite_op(
                 &self.context,
                 &self.stream,
                 self.device.index,

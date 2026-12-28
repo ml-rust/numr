@@ -160,4 +160,10 @@ pub trait UnaryOps<R: Runtime> {
 
     /// Check for Inf values: returns U8 tensor (1 if Inf, 0 otherwise)
     fn isinf(&self, a: &Tensor<R>) -> Result<Tensor<R>>;
+
+    /// Check for finite values: returns 1 if finite (neither NaN nor Inf), 0 otherwise.
+    ///
+    /// Output dtype matches `isnan`/`isinf` per backend: `DType::U8` on CPU and CUDA,
+    /// and `DType::U32` on WebGPU (no native 8-bit storage buffers in WGSL).
+    fn isfinite(&self, a: &Tensor<R>) -> Result<Tensor<R>>;
 }

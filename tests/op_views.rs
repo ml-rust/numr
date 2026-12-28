@@ -190,7 +190,7 @@ macro_rules! calls {
             c.recip(p); c.sin(a); c.cos(a); c.tan(u); c.asin(u); c.acos(u); c.atan(a);
             c.sinh(a); c.cosh(a); c.tanh(a); c.asinh(a); c.acosh(&c.add_scalar(p, 1.0)?);
             c.atanh(u); c.floor(a); c.ceil(a); c.round(a); c.round_ties_even(a); c.trunc(a);
-            c.isnan(a); c.isinf(a);
+            c.isnan(a); c.isinf(a); c.isfinite(a);
             c.add(a, b); c.sub(a, b); c.mul(a, b); c.div(a, p); c.pow(p, b);
             c.maximum(a, b); c.minimum(a, b); c.atan2(a, b); c.hypot(a, b);
             c.add(a, v); c.mul(v, a); c.sub(t3, a); c.div(t3, w); c.maximum(t3, a);
