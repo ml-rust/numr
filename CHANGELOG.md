@@ -18,7 +18,6 @@ version. Every later entry is a delta against the one below it.
 
 - Distributed communicator constructors that accept raw network handles now require enabling the new interop feature, keeping the default distributed API free of unstable external dependency types.
 - Public solver and factorization option structs are now marked non-exhaustive, so callers must construct them from their defaults and assign fields instead of using struct literals.
-- Distributed backends now require version 0.3 of the underlying networking and collective crates.
 - The unary operation trait adds a finiteness predicate method that returns unsigned bytes on CPU and CUDA and unsigned 32-bit integers on WebGPU, so custom trait implementations must add it.
 - Complex reciprocal and reciprocal square root at zero now return not-a-number for both components on all three backends to align CUDA with CPU and WebGPU.
 - Range generation, linear spacing, and minimum, maximum, any, and all reductions on the CPU now refuse complex tensors with an unsupported dtype error instead of discarding imaginary parts.
@@ -31,6 +30,7 @@ version. Every later entry is a delta against the one below it.
 
 ### Changed
 
+- Distributed backends now require version 0.3 of the underlying networking and collective crates.
 - Scatter documentation now states that duplicate-index write ordering is unspecified on parallel GPU backends.
 - Continuous integration now runs semantic versioning checks with the distributed feature enabled and on release tags.
 
